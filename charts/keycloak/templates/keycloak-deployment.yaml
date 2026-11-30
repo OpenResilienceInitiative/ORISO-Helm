@@ -176,6 +176,11 @@ spec:
                 configMapKeyRef:
                   key: ORISO_LOGO_URL
                   name: keycloak-configmap-env
+            - name: TENANT_SERVICE_API_URL
+              valueFrom:
+                configMapKeyRef:
+                  key: TENANT_SERVICE_API_URL
+                  name: keycloak-configmap-env
             {{- if not .Values.global.enableTls }}
             - name: KC_HOSTNAME_STRICT_HTTPS
               value: "false"
