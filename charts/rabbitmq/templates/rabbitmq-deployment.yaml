@@ -19,6 +19,10 @@ spec:
         {{- include "oriso.podSecurityContext" (dict "user" 999) | nindent 8 }}
       containers:
         - name: rabbitmq
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           ports:

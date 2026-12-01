@@ -47,6 +47,10 @@ spec:
               drop: ["ALL"]
       containers:
       - name: element-call
+        {{- with .Values.elementCall.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         image: {{ include "oriso.immutableImage" (list "elementCall.image" .Values.elementCall.image) | quote }}
         imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
         ports:
