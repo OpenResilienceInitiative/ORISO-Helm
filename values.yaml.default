@@ -233,6 +233,10 @@ matrix:
   # A deleted browser device signs that browser out of Matrix and drops its
   # encryption keys, so set it per environment after the product decision.
   deleteStaleDevicesAfter: ""
+  # MSC3814 dehydrated devices (ORISO-Frontend#2637). Needs the Frontend
+  # release toggle enableDeviceDehydration too. A user is covered from their
+  # first login after it is on; keys sent before that are not parked.
+  dehydratedDevices: false
   # Synapse rc_login. All browser logins reach Synapse through UserService, so
   # the address limit applies to the whole platform. failed_attempts is not set
   # on purpose: it keeps Synapse's default and limits wrong passwords.
