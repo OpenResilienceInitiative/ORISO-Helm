@@ -17,6 +17,10 @@ data:
     # logo comes from TenantService by the user's tenantId). Host-resolved: the
     # logo of the tenant this domain belongs to, else the platform tenant's.
     ORISO_LOGO_URL: {{ printf "%s/service/tenant/public/branding/logo" (include "oriso.publicOrigin" .) | quote }}
+    # Cluster-internal TenantService for the Träger colour in Keycloak mails
+    # (otp-config-spi TenantBrandColor, ORISO-UserService#1809). Without it the
+    # lookup goes through the public origin and may not be reachable from the pod.
+    TENANT_SERVICE_API_URL: "http://tenantservice.{{ .Release.Namespace }}:8081"
     # Logging
     # Supported log levels are ALL, DEBUG, ERROR, FATAL, INFO, OFF, TRACE and WARN.
     KEYCLOAK_LOGLEVEL: {{ .Values.keycloakLogLevel | quote }}
