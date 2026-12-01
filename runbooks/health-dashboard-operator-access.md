@@ -42,6 +42,62 @@ role and verify that services are still visible and the inventory is
 unavailable. After logout, verify that the inventory is cleared. Record the
 installed chart and image revisions with these results.
 
+## Live Dev release (HealthDashboard#58)
+
+The live Dev release is upgraded with `values.yaml`, `secrets.yaml` and the
+live image pins, not with `values-dev.yaml`. Revision 23 (1 Dec 2026) was
+rendered that way, so the dashboard pod had no `ORISO_DASHBOARD_OIDC_*`
+settings and `/health/api/operator-session` returned `"login": null`. The
+existing `online-beratung` realm also had no `health-dashboard` client
+("Client not found" on the authorization endpoint).
+
+1. Create the client and role in the existing realm. Render the client entry
+   from the chart, then load it with `kcadm.sh` inside the Keycloak pod:
+
+   ```bash
+   helm template caritas . -n caritas -f values.yaml -f secrets.yaml \
+     -f values-dev-operator-access.yaml \
+     --show-only charts/keycloak/templates/keycloak-configmap-data.yaml \
+     | python3 -c 'import sys,yaml,json; r=json.loads(yaml.safe_load(sys.stdin)["data"]["realm.json"]); print(json.dumps(next(c for c in r["clients"] if c["clientId"]=="health-dashboard")))' \
+     > /root/health-dashboard-client.json
+   kubectl -n caritas exec -i deploy/keycloak -- sh -c '
+     k=/opt/keycloak/bin/kcadm.sh; c="--config /tmp/kcadm-hd.config"
+     $k config credentials $c --server http://localhost:8080/auth --realm master \
+       --user "$KEYCLOAK_ADMIN" --password "$KEYCLOAK_ADMIN_PASSWORD"
+     $k create clients $c -r online-beratung -f -
+     id=$($k get clients $c -r online-beratung -q clientId=health-dashboard --fields id --format csv --noquotes)
+     $k create clients/$id/roles $c -r online-beratung -s name=view-helm-images \
+       -s "description=Read HealthDashboard image inventory"
+     role=$($k get clients/$id/roles/view-helm-images $c -r online-beratung)
+     echo "[$role]" | $k create clients/$id/scope-mappings/clients/$id $c -r online-beratung -f -
+     rm -f /tmp/kcadm-hd.config' < /root/health-dashboard-client.json
+   ```
+
+   Assign `view-helm-images` only to approved operators:
+   `kcadm.sh add-roles -r online-beratung --uusername <operator> --cclientid health-dashboard --rolename view-helm-images`.
+
+2. Upgrade with the operator overlay as the last file, after the live pins
+   (see `/root/DEV-HELM-UPGRADE-NOTE.txt` on the Dev host for the pins):
+
+   ```bash
+   helm upgrade caritas . -n caritas -f values.yaml -f secrets.yaml \
+     -f /root/live-pins-current.yaml -f values-dev-operator-access.yaml \
+     --wait --timeout 20m
+   ```
+
+   Only the dashboard Deployment changes: the pod restarts with
+   `ORISO_DASHBOARD_OIDC_ISSUER=https://dev.oriso.org/auth/realms/online-beratung`
+   and `ORISO_DASHBOARD_OIDC_CLIENT_ID=health-dashboard`. Keycloak does not
+   restart. `tests/render_health_dashboard_dev_live_test.py` pins this.
+
+3. Verify: `curl -s https://dev.oriso.org/health/api/operator-session` returns
+   a non-null `login`; then run the checks under "Enable and verify".
+
+Rollback: repeat the upgrade without `values-dev-operator-access.yaml` (or
+`helm rollback caritas <previous revision> -n caritas`); the dashboard returns
+to public status only. Remove the client with
+`kcadm.sh delete clients/<id> -r online-beratung` if it must go too.
+
 ## Upgrading Dev without operator access
 
 `values-dev.yaml` turns operator access on. The chart then refuses to render
