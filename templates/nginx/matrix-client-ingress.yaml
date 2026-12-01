@@ -44,7 +44,8 @@ spec:
             name: matrix-synapse
             port:
               number: 8008
-        path: /_synapse
+        # Synapse's admin API is for in-cluster callers and operators; only the client paths are public.
+        path: /_synapse/client
         pathType: Prefix
       {{- if $viaSynapse }}
       - backend:
