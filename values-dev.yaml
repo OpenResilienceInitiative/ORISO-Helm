@@ -307,3 +307,25 @@ matrixrtcAuth:
 # token-service/eviction.js (ORISO-Livekit 16eb072 or later).
 matrixrtcEviction:
   enabled: true
+
+# Fail-closed media scanner, ClamAV only (ORISO-Helm#305, ADR-019, docs/media-scanner.md).
+# Prerequisite: the Secret below must exist in the release namespace before
+# applying, or the render fails on purpose. Rollback: mediaScanner.enabled=false
+# (removes scanner, its ingresses and the Frontend scanner URL in one step).
+# The allowlist matches what the Frontend lets people attach today; a WebM voice
+# note is often detected as video/webm, so both spellings are listed.
+mediaScanner:
+  enabled: true
+  requestSecret:
+    existingSecret: "media-scanner-request-secret"
+  aiCheck:
+    enabled: false
+  allowedMimeTypes:
+    - "image/jpeg"
+    - "image/png"
+    - "image/webp"
+    - "image/gif"
+    - "application/pdf"
+    - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    - "audio/webm"
+    - "video/webm"
