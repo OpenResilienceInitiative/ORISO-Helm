@@ -88,7 +88,7 @@ def test_override_is_empty_by_default_and_in_prod() -> None:
 
 
 def test_dev_switches_new_notifications_and_practice_area_on() -> None:
-    assert override(render("dev")) == "enableNewNotifications=true,enablePracticeArea=true"
+    assert override(render("dev")) == "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 
 
 def test_pre_dev_resets_the_dev_override() -> None:

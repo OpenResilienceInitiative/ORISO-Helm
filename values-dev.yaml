@@ -205,7 +205,8 @@ consultingTypeService:
   liquibaseContexts: "seed"
   # Frontend#1979 (OBP 2.1 #101): e-mail notification settings are QA'd on Dev.
   # values-pre-dev.yaml clears it again; prod keeps the value stored in MongoDB.
-  releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true"
+  # enableDeviceDehydration: ORISO-Frontend#2637, pairs with matrix.dehydratedDevices.
+  releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 userService:
   springProfilesActive: "dev"
   # Dev mailbox QA explicitly exercises all seven App mail languages. This is
@@ -268,6 +269,9 @@ matrix:
   # owner decision, 2026-11-21): no device on Dev was older than 30 days, so 30d
   # removed nothing while E2E runs added new devices every day.
   deleteStaleDevicesAfter: "7d"
+  # ORISO-Frontend#2637 (B3): counsellors must read enquiries from askers who
+  # logged out. Parked devices have no last_seen, so the 7d cleanup keeps them.
+  dehydratedDevices: true
   # Synapse rc_invites for Dev (ORISO-UserService#1736). A new enquiry in
   # Springfield QA Dev invites ~17 counsellors into its holding room at once;
   # with the shipped burst of 10 the rest waits, and the standing supervisor's

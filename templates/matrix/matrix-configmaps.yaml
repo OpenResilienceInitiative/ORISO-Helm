@@ -213,6 +213,14 @@ data:
     experimental_features:
       msc3575_enabled: true
       msc3575_for_workers: true
+      {{- if .Values.matrix.dehydratedDevices }}
+      # MSC3814 dehydrated devices (ORISO-Frontend#2637): every user parks one
+      # sleeping device, encrypted behind their secret storage. Room keys sent
+      # while they have no running device reach it, and the next login reads
+      # them. Without it a counsellor cannot read an enquiry whose sender has
+      # logged out since.
+      msc3814_enabled: true
+      {{- end }}
   oriso_server_discovery.py: |
 {{ .Files.Get "files/matrix/oriso_server_discovery.py" | indent 4 }}
 kind: ConfigMap
