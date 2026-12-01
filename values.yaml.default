@@ -312,6 +312,10 @@ matrix:
 elementCall:
   replicas: 1
   image: "ghcr.io/openresilienceinitiative/element-call:dev"
+  # Port nginx listens on inside the image: 8080 for images built since
+  # ORISO-ElementCall#53. Set 80 (or leave unset) only for an older image; the
+  # chart then adds the low-port sysctl. The Service stays on port 80.
+  containerPort: 8080
   healthcheckImage: "docker.io/curlimages/curl@sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b"
 
 # Storybook is a development surface and stays absent unless an environment
