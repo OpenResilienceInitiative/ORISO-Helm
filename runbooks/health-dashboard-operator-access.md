@@ -41,3 +41,21 @@ operator and verify that Helm Images loads. Sign in with an account without the
 role and verify that services are still visible and the inventory is
 unavailable. After logout, verify that the inventory is cleared. Record the
 installed chart and image revisions with these results.
+
+## Turning off the ingress on Dev
+
+`values-dev.yaml` turns operator access on. The chart then refuses to render
+without a public ingress, `basicAuth: false` and `global.enableTls`, so the
+inventory can never be served unprotected. An upgrade that used to set only
+`healthDashboard.ingress.enabled=false` (or renders with
+`global.enableTls=false`) must now also switch operator access off:
+
+```bash
+helm upgrade --install caritas ./ -n caritas -f values.yaml -f values-dev.yaml \
+  -f secrets.yaml \
+  --set healthDashboard.ingress.enabled=false \
+  --set global.healthDashboardOperatorAccess=false
+```
+
+Without operator access the dashboard shows public status only, and the Helm
+image inventory stays unavailable.
