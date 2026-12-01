@@ -19,6 +19,7 @@ metadata:
     # failed with status code 401" and no component logged a denial, because
     # none of them had denied anything.
     nginx.ingress.kubernetes.io/server-snippet: |
+      {{ include "oriso.nginx.synapsePublicPaths" . }}
       location = /.well-known/matrix/server {
         default_type application/json;
         add_header Access-Control-Allow-Origin *;
