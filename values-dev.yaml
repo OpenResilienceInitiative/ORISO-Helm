@@ -115,13 +115,24 @@ signoz:
           requests: { cpu: 10m, memory: 32Mi }
           limits: { cpu: 200m, memory: 128Mi }
     # Measured on Dev, 2026-11-03: 1.2-2.6 GiB in use, largest healthy merge 486 MiB.
-    # ClickHouse caps itself at 90% of the limit instead of filling the 7.57 GiB worker.
+    # Since trace_log and metric_log stopped (6 Nov), resident memory peaked at
+    # 1.72 GiB (30 Nov) and merges at 655 MiB. ClickHouse caps itself at 90% of
+    # the limit (3.15 GiB here) and refuses work above it instead of being killed.
     resources:
       requests:
         memory: 2Gi
       limits:
-        memory: 4Gi
+        memory: 3584Mi
     files:
+      # The mark, primary-index and index-mark caches default to 5 GiB each,
+      # more than the whole limit. Live on Dev since 2 Dec 2026 (Helm#583).
+      config.d/97-oriso-cache-size.xml: |
+        <clickhouse>
+            <!-- Dev: caches sized for a 3.5Gi container, not the 5 GiB defaults. -->
+            <mark_cache_size>536870912</mark_cache_size>
+            <primary_index_cache_size>268435456</primary_index_cache_size>
+            <index_mark_cache_size>268435456</index_mark_cache_size>
+        </clickhouse>
       # Apply per installation so the operator reconciles the changed files.
       # Layered Pre-Dev inherits the policy. Later files may disable a writer.
       config.d/98-oriso-system-log-retention.xml: |
