@@ -89,6 +89,9 @@ class HealthDashboardIngressAuthTest(unittest.TestCase):
                       doc["metadata"]["name"] == "keycloak-configmap-data")
         realm = json.loads(config["data"]["realm.json"])
         client = next(client for client in realm["clients"] if client["clientId"] == "health-dashboard")
+        # Keycloak supplies the required access-token subject through basic.
+        self.assertEqual(client["defaultClientScopes"], ["basic"])
+        self.assertEqual(client["optionalClientScopes"], [])
         self.assertTrue(client["publicClient"])
         self.assertTrue(client["standardFlowEnabled"])
         for flag in ("implicitFlowEnabled", "directAccessGrantsEnabled", "serviceAccountsEnabled", "fullScopeAllowed"):
