@@ -613,6 +613,9 @@ consultingTypeService:
 
   keycloakResource: "consultingtype-service"
 
+  # Without it the image starts its built-in "local" developer profile (#703).
+  springProfilesActive: "prod"
+
   consultingTypesJsonPath : "consulting-type-settings"
   liquibaseChangeLog: "classpath:db/changelog/consultingtypeservice-master.xml"
   liquibaseContexts: "seed"
