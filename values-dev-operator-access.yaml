@@ -1,0 +1,15 @@
+# HealthDashboard operator login on the live Dev release (HealthDashboard#58).
+#
+# The live Dev release is upgraded with values.yaml, secrets.yaml and the live
+# image pins, without values-dev.yaml, so the opt-in there never reached the
+# running pod. Pass this file after the other -f files. It changes only the
+# dashboard Deployment (two ORISO_DASHBOARD_OIDC_* settings) and keeps /health
+# public. The health-dashboard client and its view-helm-images role must exist
+# in the realm first: runbooks/health-dashboard-operator-access.md.
+# Keep in step with values-dev.yaml (render_health_dashboard_dev_live_test.py).
+global:
+  healthDashboardOperatorAccess: true
+healthDashboard:
+  ingress:
+    enabled: true
+    basicAuth: false
