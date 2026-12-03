@@ -57,7 +57,7 @@ existing `online-beratung` realm also had no `health-dashboard` client
    ```bash
    helm template caritas . -n caritas -f values.yaml -f secrets.yaml \
      -f values-dev-operator-access.yaml \
-     --show-only charts/keycloak/templates/keycloak-configmap-data.yaml \
+     --show-only charts/online-counseling-keycloak/templates/keycloak-configmap-data.yaml \
      | python3 -c 'import sys,yaml,json; r=json.loads(yaml.safe_load(sys.stdin)["data"]["realm.json"]); print(json.dumps(next(c for c in r["clients"] if c["clientId"]=="health-dashboard")))' \
      > /root/health-dashboard-client.json
    kubectl -n caritas exec -i deploy/keycloak -- sh -c '

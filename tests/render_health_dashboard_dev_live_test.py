@@ -11,6 +11,8 @@ the live procedure can pass it on its own.
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -36,6 +38,17 @@ def load(name: str) -> dict:
 
 
 class HealthDashboardDevLiveOperatorAccessTest(unittest.TestCase):
+    def test_runbook_selector_renders_the_client_for_the_live_realm(self) -> None:
+        runbook = (CHART_DIR / "runbooks" / "health-dashboard-operator-access.md").read_text()
+        selectors = re.findall(r"--show-only\s+(\S+)", runbook)
+        self.assertEqual(len(selectors), 1)
+        docs = render(OVERLAY, global_values=REALM, domain=DEV_DOMAIN, show_only=selectors[0])
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(docs[0]["metadata"]["name"], "keycloak-configmap-data")
+        realm = json.loads(docs[0]["data"]["realm.json"])
+        client = next(client for client in realm["clients"] if client["clientId"] == "health-dashboard")
+        self.assertEqual(client["redirectUris"], [f"https://{DEV_DOMAIN}/health/auth/callback"])
+
     def test_live_dev_shape_without_overlay_has_no_operator_login(self) -> None:
         # Documents the defect: base values alone never enable the login.
         docs = render(global_values=REALM, domain=DEV_DOMAIN)
