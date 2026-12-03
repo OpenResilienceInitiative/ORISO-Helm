@@ -1,0 +1,17 @@
+{{- /*
+Helm#576: keep voluntary disruptions (node drain, cluster upgrade) from taking
+the only MariaDB replica down while UserService and the other services depend
+on it. Opt-in per environment. Taint-based eviction of a NotReady node ignores
+PDBs; the PriorityClass and Guaranteed QoS cover node pressure instead.
+*/ -}}
+{{- if ((.Values.podDisruptionBudget).enabled) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mariadb-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: mariadb
+{{- end }}

@@ -13,6 +13,23 @@ online-counseling-keycloak:
   keycloakProbes:
     useManagementPort: true
 
+# MariaDB is the single store behind UserService, AgencyService, TenantService
+# and ConsultingTypeService. Requests equal limits, so the pod runs with QoS
+# class Guaranteed: under node memory pressure the kubelet evicts BestEffort
+# and Burstable pods first, and the kernel OOM killer spares it last
+# (Helm#576). Live usage on Dev is about 300Mi; 1Gi leaves room for
+# max_connections and InnoDB caches.
+online-counseling-mariadb:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  podDisruptionBudget:
+    enabled: true
+
 global:
   # HealthDashboard#58: the Helm image inventory on /health needs a Keycloak
   # login with the `view-helm-images` role on the `health-dashboard` client.
