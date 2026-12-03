@@ -55,26 +55,51 @@ existing `online-beratung` realm also had no `health-dashboard` client
    from the chart, then load it with `kcadm.sh` inside the Keycloak pod:
 
    ```bash
+   dashboard_kcadm() {
+     kubectl -n caritas exec -i deploy/keycloak -- sh -ec '
+       session=$(mktemp -d)
+       trap "rm -rf -- \"\$session\"" EXIT
+       kcadm() { /opt/keycloak/bin/kcadm.sh "$@" --config "$session/kcadm.config"; }
+       kcadm config credentials --server http://localhost:8080/auth --realm master \
+         --user "$KEYCLOAK_ADMIN" --password "$KEYCLOAK_ADMIN_PASSWORD"
+
+       case "$1" in
+         configure)
+           kcadm create clients -r online-beratung -f -
+           id=$(kcadm get clients -r online-beratung -q clientId=health-dashboard --fields id --format csv --noquotes)
+           test -n "$id"
+           kcadm create "clients/$id/roles" -r online-beratung -s name=view-helm-images \
+             -s "description=Read HealthDashboard image inventory"
+           role=$(kcadm get "clients/$id/roles/view-helm-images" -r online-beratung)
+           printf "[%s]\n" "$role" | kcadm create "clients/$id/scope-mappings/clients/$id" -r online-beratung -f -
+           ;;
+         grant)
+           kcadm add-roles -r online-beratung --uusername "${2:?approved operator username is required}" \
+             --cclientid health-dashboard --rolename view-helm-images
+           ;;
+         *)
+           exit 2
+           ;;
+       esac
+     ' sh "$@"
+   }
+
    helm template caritas . -n caritas -f values.yaml -f secrets.yaml \
      -f values-dev-operator-access.yaml \
      --show-only charts/online-counseling-keycloak/templates/keycloak-configmap-data.yaml \
      | python3 -c 'import sys,yaml,json; r=json.loads(yaml.safe_load(sys.stdin)["data"]["realm.json"]); print(json.dumps(next(c for c in r["clients"] if c["clientId"]=="health-dashboard")))' \
-     > /root/health-dashboard-client.json
-   kubectl -n caritas exec -i deploy/keycloak -- sh -c '
-     k=/opt/keycloak/bin/kcadm.sh; c="--config /tmp/kcadm-hd.config"
-     $k config credentials $c --server http://localhost:8080/auth --realm master \
-       --user "$KEYCLOAK_ADMIN" --password "$KEYCLOAK_ADMIN_PASSWORD"
-     $k create clients $c -r online-beratung -f -
-     id=$($k get clients $c -r online-beratung -q clientId=health-dashboard --fields id --format csv --noquotes)
-     $k create clients/$id/roles $c -r online-beratung -s name=view-helm-images \
-       -s "description=Read HealthDashboard image inventory"
-     role=$($k get clients/$id/roles/view-helm-images $c -r online-beratung)
-     echo "[$role]" | $k create clients/$id/scope-mappings/clients/$id $c -r online-beratung -f -
-     rm -f /tmp/kcadm-hd.config' < /root/health-dashboard-client.json
+     > /root/health-dashboard-client.json &&
+     dashboard_kcadm configure < /root/health-dashboard-client.json
    ```
 
-   Assign `view-helm-images` only to approved operators:
-   `kcadm.sh add-roles -r online-beratung --uusername <operator> --cclientid health-dashboard --rolename view-helm-images`.
+   After configuration succeeds, assign `view-helm-images` to each approved
+   operator. Run this in the shell where you defined `dashboard_kcadm` and replace
+   `approved-operator-username` with that person's Keycloak username. Each
+   invocation authenticates separately and cleans up its session.
+
+   ```bash
+   dashboard_kcadm grant 'approved-operator-username'
+   ```
 
 2. Upgrade with the operator overlay as the last file, after the live pins
    (see `/root/DEV-HELM-UPGRADE-NOTE.txt` on the Dev host for the pins):
@@ -95,8 +120,9 @@ existing `online-beratung` realm also had no `health-dashboard` client
 
 Rollback: repeat the upgrade without `values-dev-operator-access.yaml` (or
 `helm rollback caritas <previous revision> -n caritas`); the dashboard returns
-to public status only. Remove the client with
-`kcadm.sh delete clients/<id> -r online-beratung` if it must go too.
+to public status only. If rollback also requires removing the client, remove
+`health-dashboard` in the `online-beratung` realm through the approved
+Keycloak admin process.
 
 ## Upgrading Dev without operator access
 
