@@ -242,6 +242,8 @@ data:
   EVENT_NOTIFICATION_RETENTION_ABSOLUTE_DAYS: {{ ternary "365" (toString $absoluteDays) (or (eq $absoluteDays nil) (eq (toString $absoluteDays) "")) | quote }}
   # #874 self-help appointment sender stays off until its dependent services are deployed.
   GROUP_APPOINTMENT_MAIL_ENABLED: {{ .Values.userService.groupAppointmentMail.enabled | quote }}
+  # UserService#1845: digital group appointments only for these tenant ids; empty = off.
+  CALENDAR_GROUPS_MATRIX_IDENTITY_TENANTS: {{ dig "calendarGroups" "matrixIdentityTenants" "" .Values.userService | toString | quote }}
   SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "{{ .Values.global.keycloak.authServerUrl }}/realms/{{ .Values.global.keycloak.realm }}"
   SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: "{{ .Values.global.keycloak.authServerUrl }}{{ .Values.global.keycloak.openidConnectUrl }}/certs"
   # OBS-P2: OTLP traces/metrics to the SigNoz gateway collector. Property
