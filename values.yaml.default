@@ -705,6 +705,11 @@ userService:
   # have been deployed together and the operator has verified tenant origins.
   groupAppointmentMail:
     enabled: "false"
+  # UserService#1845: tenant ids (comma-separated) that may hold digital group
+  # appointments with an encrypted room and call. Empty keeps them off; add a
+  # tenant only after the live call test proves that revoking access cuts the call.
+  calendarGroups:
+    matrixIdentityTenants: ""
   # Provision/rotate this existing Secret outside anonymous requests before enabling
   # the new identity suggestions UI. Without it, suggestions fail closed with 503.
   # The Synapse credential has admin privileges; the lookup code uses only GET.
