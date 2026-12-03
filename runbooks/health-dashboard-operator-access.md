@@ -21,6 +21,76 @@ installation's own HTTPS origin. Use the exact callback at
 must carry the `health-dashboard` audience. The only dashboard role in scope
 is `view-helm-images`. Assign it individually to approved operators.
 
+## Required subject claim and existing-client repair
+
+The dashboard requires a signed access token with `exp`, `sub`, `azp` and
+`typ`, the dashboard audience, and its dedicated inventory role. Keycloak
+supplies the subject (`sub`) through the `basic` default client scope. Keep
+`basic` assigned to `health-dashboard`; an empty default-scope list can let
+Keycloak sign-in succeed while dashboard validation returns unauthenticated.
+Do not relax token validation or enable full scope access to work around this.
+
+The rendered client includes `basic` for new clients. Updating the chart does
+not repair a client in an already imported realm. For an existing client,
+run the following on the Kubernetes operator host (Python 3 is needed on the
+host; the Keycloak image does not need Python, `awk` or `jq`). It adds only the
+existing `basic` scope, leaves other scope assignments and roles intact, and
+can be repeated. Stop if the client or scope is absent; do not recreate the
+realm. The bootstrap-admin credentials stay inside the Keycloak pod.
+
+```bash
+python3 - <<'PYTHON'
+import json
+import subprocess
+
+
+def kcadm(*args):
+    script = r"""
+session=$(mktemp -d)
+trap 'rm -rf "$session"' EXIT
+/opt/keycloak/bin/kcadm.sh config credentials \
+  --config "$session/kcadm.config" \
+  --server http://localhost:8080/auth --realm master \
+  --user "$KEYCLOAK_ADMIN" --password "$KEYCLOAK_ADMIN_PASSWORD" >&2
+/opt/keycloak/bin/kcadm.sh "$@" --config "$session/kcadm.config"
+"""
+    return subprocess.check_output([
+        "kubectl", "-n", "caritas", "exec", "deployment/keycloak",
+        "-c", "keycloak", "--", "sh", "-ec", script, "sh", *args
+    ], text=True)
+
+
+def unique_id(records, field, value):
+    matches = [record for record in records if record.get(field) == value]
+    if len(matches) != 1:
+        raise SystemExit(f"Expected exactly one {field}={value}; nothing changed.")
+    return matches[0]["id"]
+
+
+client = unique_id(json.loads(kcadm(
+    "get", "clients", "-r", "online-beratung",
+    "-q", "clientId=health-dashboard", "--fields", "id,clientId"
+)), "clientId", "health-dashboard")
+scope = unique_id(json.loads(kcadm(
+    "get", "client-scopes", "-r", "online-beratung", "--fields", "id,name"
+)), "name", "basic")
+kcadm("update", f"clients/{client}/default-client-scopes/{scope}",
+      "-r", "online-beratung", "-n")
+assigned = json.loads(kcadm(
+    "get", f"clients/{client}/default-client-scopes",
+    "-r", "online-beratung", "--fields", "name"
+))
+if not any(entry.get("name") == "basic" for entry in assigned):
+    raise SystemExit("Scope assignment not confirmed.")
+print("PASS: basic scope assigned to health-dashboard.")
+PYTHON
+```
+
+No image replacement, chart upgrade or pod restart is needed for this existing
+client repair. Sign out and sign in again to obtain a fresh token, then verify
+operator access, denial without the role, and continued public status. A plain
+`curl` without a bearer token still reports `authenticated: false` by design.
+
 ## Enable and verify
 
 Use these values with the approved dashboard image and the normal Helm delivery

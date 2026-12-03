@@ -151,6 +151,10 @@ class DashboardOperatorKeycloakTest(unittest.TestCase):
         for username, roles in (("fixture-operator", [ROLE]), ("fixture-viewer", [])):
             with self.subTest(username=username):
                 token = self.login(username)
+                self.assertIsInstance(token.get("sub"), str)
+                self.assertTrue(token["sub"])
+                self.assertEqual(token["typ"], "Bearer")
+                self.assertIn("exp", token)
                 self.assertEqual(token["azp"], CLIENT)
                 audience = token["aud"]
                 self.assertIn(CLIENT, [audience] if isinstance(audience, str) else audience)

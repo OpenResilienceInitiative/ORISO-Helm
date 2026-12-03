@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import yaml
@@ -52,6 +53,54 @@ class HealthDashboardDevLiveOperatorAccessTest(unittest.TestCase):
         realm = json.loads(docs[0]["data"]["realm.json"])
         client = next(client for client in realm["clients"] if client["clientId"] == "health-dashboard")
         self.assertEqual(client["redirectUris"], [f"https://{DEV_DOMAIN}/health/auth/callback"])
+
+    def test_existing_client_repair_adds_only_basic_and_reads_back(self) -> None:
+        calls = self.run_scope_repair()
+        self.assertEqual([call[0] for call in calls], ["get", "get", "update", "get"])
+        self.assertEqual(calls[2], [
+            "update", "clients/dashboard-id/default-client-scopes/basic-id",
+            "-r", "online-beratung", "-n",
+        ])
+
+    def test_existing_client_repair_stops_when_basic_is_missing_or_ambiguous(self) -> None:
+        for scopes in ([], [{"id": "one", "name": "basic"}, {"id": "two", "name": "basic"}]):
+            with self.subTest(scopes=scopes):
+                calls = []
+                with self.assertRaisesRegex(SystemExit, "Expected exactly one name=basic"):
+                    self.run_scope_repair(scopes=scopes, calls=calls)
+                self.assertFalse(any(call[0] == "update" for call in calls))
+
+    def test_existing_client_repair_requires_successful_readback(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "Scope assignment not confirmed"):
+            self.run_scope_repair(assigned=[])
+
+    def run_scope_repair(self, scopes=None, assigned=None, calls=None):
+        script = re.search(r"python3 - <<'PYTHON'\n(.*?)\nPYTHON", RUNBOOK.read_text(), re.DOTALL)
+        self.assertIsNotNone(script)
+        scopes = [{"id": "basic-id", "name": "basic"}] if scopes is None else scopes
+        assigned = [{"name": "basic"}, {"name": "existing-scope"}] if assigned is None else assigned
+        calls = [] if calls is None else calls
+
+        def kubectl(command, **kwargs):
+            self.assertEqual(command[:8], [
+                "kubectl", "-n", "caritas", "exec", "deployment/keycloak", "-c", "keycloak", "--",
+            ])
+            self.assertEqual(command[8:10], ["sh", "-ec"])
+            args = command[12:]
+            calls.append(args)
+            if args[:2] == ["get", "clients"]:
+                return json.dumps([{"id": "dashboard-id", "clientId": "health-dashboard"}])
+            if args[:2] == ["get", "client-scopes"]:
+                return json.dumps(scopes)
+            if args[0] == "update":
+                return ""
+            if args[:2] == ["get", "clients/dashboard-id/default-client-scopes"]:
+                return json.dumps(assigned)
+            self.fail(f"Unexpected operation: {args}")
+
+        with patch("subprocess.check_output", side_effect=kubectl), patch("builtins.print"):
+            exec(compile(script[1], str(RUNBOOK), "exec"), {})
+        return calls
 
     def test_runbook_grants_the_role_using_its_authenticated_session(self) -> None:
         self.assert_runbook_admin_command(
