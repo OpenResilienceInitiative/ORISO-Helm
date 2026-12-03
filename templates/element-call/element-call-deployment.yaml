@@ -1,3 +1,19 @@
+{{- /*
+ORISO-ElementCall#53: images built since that fix run nginx on 8080 and need
+no low-port sysctl. A values file without containerPort predates the fix and
+keeps port 80 with the sysctl, so an older pinned image keeps starting.
+*/ -}}
+{{- $port := 80 -}}
+{{- if not (kindIs "invalid" .Values.elementCall.containerPort) -}}
+{{- $port = .Values.elementCall.containerPort -}}
+{{- if not (or (kindIs "float64" $port) (kindIs "int64" $port) (kindIs "int" $port)) -}}
+{{- fail "elementCall.containerPort must be a number" -}}
+{{- end -}}
+{{- if or (lt (int $port) 1) (gt (int $port) 65535) (ne (float64 (int $port)) (float64 $port)) -}}
+{{- fail "elementCall.containerPort must be a TCP port (1-65535)" -}}
+{{- end -}}
+{{- $port = int $port -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,10 +37,11 @@ spec:
         app: element-call
     spec:
       automountServiceAccountToken: false
-      # Non-root nginx on port 80: the port sysctl replaces NET_BIND_SERVICE, which
-      # a non-root process cannot use without ambient capabilities.
+      # Non-root nginx. Only a legacy image on port 80 needs the port sysctl,
+      # because a non-root process cannot use NET_BIND_SERVICE without ambient
+      # capabilities on Kubernetes 1.33 (ORISO-ElementCall#53).
       securityContext:
-        {{- include "oriso.podSecurityContext" (dict "user" 101 "lowPorts" true) | nindent 8 }}
+        {{- include "oriso.podSecurityContext" (dict "user" 101 "lowPorts" (lt $port 1024)) | nindent 8 }}
       initContainers:
         - name: wait-for-matrixrtc-auth
           image: {{ include "oriso.immutableImage" (list "elementCall.healthcheckImage" .Values.elementCall.healthcheckImage) | quote }}
@@ -54,20 +71,20 @@ spec:
         image: {{ include "oriso.immutableImage" (list "elementCall.image" .Values.elementCall.image) | quote }}
         imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
         ports:
-          - containerPort: 80
+          - containerPort: {{ $port }}
             name: http
             protocol: TCP
         livenessProbe:
           httpGet:
             path: /
-            port: 80
+            port: http
             scheme: HTTP
           initialDelaySeconds: 10
           periodSeconds: 10
         readinessProbe:
           httpGet:
             path: /
-            port: 80
+            port: http
             scheme: HTTP
           initialDelaySeconds: 5
           periodSeconds: 5

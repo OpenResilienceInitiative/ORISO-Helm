@@ -21,7 +21,8 @@ AUTH_ERROR = (
 
 def render(*overlays: str, health_dashboard: dict | None = None,
            global_values: dict | None = None,
-           expect_error: bool = False, domain: str = "health.oriso.internal") -> list[dict] | str:
+           expect_error: bool = False, domain: str = "health.oriso.internal",
+           show_only: str | None = None) -> list[dict] | str:
     command = [
         "helm", "template", "health-auth-test", str(CHART_DIR),
         "--namespace", "render-test",
@@ -39,6 +40,8 @@ def render(*overlays: str, health_dashboard: dict | None = None,
     ]
     for overlay in overlays:
         command.extend(["-f", str(CHART_DIR / overlay)])
+    if show_only is not None:
+        command.extend(["--show-only", show_only])
     with tempfile.TemporaryDirectory(prefix="health-auth-render-") as directory:
         values = {}
         if health_dashboard is not None:
@@ -86,6 +89,9 @@ class HealthDashboardIngressAuthTest(unittest.TestCase):
                       doc["metadata"]["name"] == "keycloak-configmap-data")
         realm = json.loads(config["data"]["realm.json"])
         client = next(client for client in realm["clients"] if client["clientId"] == "health-dashboard")
+        # Keycloak supplies the required access-token subject through basic.
+        self.assertEqual(client["defaultClientScopes"], ["basic"])
+        self.assertEqual(client["optionalClientScopes"], [])
         self.assertTrue(client["publicClient"])
         self.assertTrue(client["standardFlowEnabled"])
         for flag in ("implicitFlowEnabled", "directAccessGrantsEnabled", "serviceAccountsEnabled", "fullScopeAllowed"):
