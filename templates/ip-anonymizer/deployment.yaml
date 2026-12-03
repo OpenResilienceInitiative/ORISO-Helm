@@ -43,6 +43,7 @@ spec:
         {{- include "oriso.podSecurityContext" (dict) | nindent 8 }}
       containers:
         - name: ip-anonymizer
+          resources: {{- include "oriso.resources" (dict "root" $ "name" "ipAnonymizer" "values" .Values.ipAnonymizer.resources) | nindent 12 }}
           image: {{ .Values.ipAnonymizer.image | quote }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           {{- with $sessionKeySecret }}

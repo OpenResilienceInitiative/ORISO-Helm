@@ -114,13 +114,6 @@ signoz:
     env:
       signoz_global_external__url: "https://dev.oriso.org/signoz"
   clickhouse:
-    # Measured on Dev, 2026-11-03: 1.2-2.6 GiB in use, largest healthy merge 486 MiB.
-    # ClickHouse caps itself at 90% of the limit instead of filling the 7.57 GiB worker.
-    resources:
-      requests:
-        memory: 2Gi
-      limits:
-        memory: 4Gi
     files:
       # Apply per installation so the operator reconciles the changed files.
       # Layered Pre-Dev inherits the policy. Later files may disable a writer.
@@ -272,15 +265,8 @@ matrix:
   # throttled: cgroup cpu.stat showed 20,506 throttled periods and 1,737 s
   # throttled against 1,337 s of CPU used. /livekit/jwt/sfu/get timed out
   # while it waited on Synapse, and 1:1 calls failed with "Call service
-  # unavailable (503)". Dev was raised by hand with kubectl set resources;
-  # this keeps the value across helm upgrades. Memory stays at the default.
-  resources:
-    requests:
-      cpu: 500m
-      memory: 512Mi
-    limits:
-      cpu: 1500m
-      memory: 1Gi
+  # unavailable (503)". The chart default now has no Synapse CPU limit
+  # (Helm #701), so Dev needs no override.
   # Stale Matrix devices on Dev (ORISO-Helm#628). On 2026-11-21, 114 users held
   # 2,706 devices (p90 74, max 310; 1,169 unseen for 7+ days), mostly fresh E2E
   # browser profiles and the UserService admin login. Each E2EE key goes to every
