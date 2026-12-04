@@ -84,6 +84,11 @@ class NetworkPolicyScopeTest(unittest.TestCase):
             ],
         )
 
+    def test_dev_enables_every_datastore_policy(self):
+        dev = render(dev=True)
+        for name in ("mariadb", "mongodb", "rabbitmq", "keycloak", "matrix-postgres", f"{RELEASE}-clickhouse"):
+            self.assertIn(("NetworkPolicy", f"{name}-ingress"), dev)
+
     def test_dev_opt_in_also_admits_the_monitoring_hook_and_cluster_collector(self):
         self.assert_policy(
             self.dev_enabled,
@@ -112,9 +117,9 @@ class NetworkPolicyScopeTest(unittest.TestCase):
             for policy in MATRIXRTC_POLICIES:
                 self.assertEqual(enabled[policy], disabled[policy])
 
-    def test_agency_and_consulting_type_services_expose_only_http(self):
+    def test_backend_services_expose_only_http(self):
         for profile, resources in (("default", self.defaults), ("dev", self.dev_enabled)):
-            for name, target_port in (("agencyservice", 8084), ("consultingtypeservice", 8083)):
+            for name, target_port in (("agencyservice", 8084), ("consultingtypeservice", 8083), ("userservice", 8082)):
                 with self.subTest(profile=profile, service=name):
                     service = resources["Service", name]
                     self.assertEqual(

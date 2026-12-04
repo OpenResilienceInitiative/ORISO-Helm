@@ -76,12 +76,16 @@ def main() -> None:
 
     names = keycloak_container_env_names(documents)
     # `${env.X}` in theme.properties reads the container environment.
-    assert {"ORISO_APP_BASE_URL", "ORISO_LOGO_URL"} <= names, names
+    assert {"ORISO_APP_BASE_URL", "ORISO_LOGO_URL", "TENANT_SERVICE_API_URL"} <= names, names
+    # The Träger colour in Keycloak mails is looked up inside the cluster, not
+    # through the public origin the pod may not reach (ORISO-UserService#1809).
+    assert env["TENANT_SERVICE_API_URL"].startswith("http://tenantservice."), env
+    assert env["TENANT_SERVICE_API_URL"].endswith(":8081"), env
 
     plain = keycloak_env(render("--set", "global.enableTls=false"))
     assert plain["ORISO_LOGO_URL"] == f"http://{DOMAIN}/service/tenant/public/branding/logo", plain
 
-    print("PASS: Keycloak gets ORISO_APP_BASE_URL and ORISO_LOGO_URL from global.domainName")
+    print("PASS: Keycloak gets ORISO_APP_BASE_URL, ORISO_LOGO_URL and the internal TenantService URL")
 
 
 if __name__ == "__main__":

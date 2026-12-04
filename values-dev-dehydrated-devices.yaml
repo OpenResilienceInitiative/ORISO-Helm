@@ -1,0 +1,13 @@
+# MSC3814 dehydrated devices on the live Dev release (ORISO-Frontend#2637, B3).
+#
+# The live Dev release is upgraded with values.yaml, secrets.yaml and the live
+# image pins, without values-dev.yaml, so the opt-in there never reaches Dev.
+# Pass this file as the last -f. It turns on msc3814_enabled in Synapse and
+# serves the Frontend release toggle enableDeviceDehydration from CTS.
+# Note: releaseToggleOverrides replaces the whole override string; Dev serves
+# no overrides today (GET /service/settings -> releaseToggles {}).
+# Keep in step with values-dev.yaml (render_synapse_dehydrated_devices_test.py).
+matrix:
+  dehydratedDevices: true
+consultingTypeService:
+  releaseToggleOverrides: "enableDeviceDehydration=true"
