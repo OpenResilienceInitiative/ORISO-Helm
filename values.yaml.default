@@ -312,7 +312,11 @@ matrix:
 
 elementCall:
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/element-call:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/element-call:2.0.20"
+  # Port nginx listens on inside the image: 8080 for images built since
+  # ORISO-ElementCall#53. Set 80 (or leave unset) only for an older image; the
+  # chart then adds the low-port sysctl. The Service stays on port 80.
+  containerPort: 8080
   healthcheckImage: "docker.io/curlimages/curl@sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b"
 
 # Storybook is a development surface and stays absent unless an environment
@@ -384,7 +388,7 @@ mediaScanner:
 admin:
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-admin"
-  imageVersion: "2.0.19"
+  imageVersion: "2.0.20"
 # MongoDB
 online-counseling-mongodb:
   # Size container requests and limits in the environment overlay.
@@ -573,7 +577,7 @@ online-counseling-keycloak:
 # Agency service
 agencyService:
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/oriso-agencyservice:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/oriso-agencyservice:2.0.20"
   # Deletion-log outbox (OBP 2.1 #130). With task identities on, an AgencyService image older
   # than ORISO-AgencyService#356 refuses to start once DELETION_AUDIT_READ is required. Switch this
   # on in the same release that deploys that image; until then the outbox stays unreadable.
@@ -630,7 +634,7 @@ tenantService:
   systemEmailDeliveryServiceClient: ""
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-tenantservice"
-  imageVersion: "2.0.19"
+  imageVersion: "2.0.20"
   springProfilesActive: "prod"
   liquibaseChangeLog: "classpath:db/changelog/tenantservice-master.xml"
   liquibaseContexts: "seed"
@@ -691,6 +695,11 @@ userService:
   # have been deployed together and the operator has verified tenant origins.
   groupAppointmentMail:
     enabled: "false"
+  # UserService#1845: tenant ids (comma-separated) that may hold digital group
+  # appointments with an encrypted room and call. Empty keeps them off; add a
+  # tenant only after the live call test proves that revoking access cuts the call.
+  calendarGroups:
+    matrixIdentityTenants: ""
   # Provision/rotate this existing Secret outside anonymous requests before enabling
   # the new identity suggestions UI. Without it, suggestions fail closed with 503.
   # The Synapse credential has admin privileges; the lookup code uses only GET.
@@ -704,7 +713,7 @@ userService:
     requestsPerSecond: 5
     burstMultiplier: 2
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/oriso-userservice:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/oriso-userservice:2.0.20"
   serviceURL: "http://userservice:8080"
 
   springProfilesActive: "prod"
@@ -796,7 +805,7 @@ userService:
 # Frontend
 frontend:
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/oriso-frontend:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/oriso-frontend:2.0.20"
 
 # networkPolicies.keycloakIngress.enabled defaults to false. Specify
 # networkPolicies.keycloakIngress.externalNginxNamespace for a separate controller.

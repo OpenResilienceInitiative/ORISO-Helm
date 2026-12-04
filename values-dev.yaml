@@ -13,12 +13,31 @@ online-counseling-keycloak:
   keycloakProbes:
     useManagementPort: true
 
+# MariaDB is the single store behind UserService, AgencyService, TenantService
+# and ConsultingTypeService. Requests equal limits, so the pod runs with QoS
+# class Guaranteed: under node memory pressure the kubelet evicts BestEffort
+# and Burstable pods first, and the kernel OOM killer spares it last
+# (Helm#576). Live usage on Dev is about 300Mi; 1Gi leaves room for
+# max_connections and InnoDB caches.
+online-counseling-mariadb:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  podDisruptionBudget:
+    enabled: true
+
 global:
   # HealthDashboard#58: the Helm image inventory on /health needs a Keycloak
   # login with the `view-helm-images` role on the `health-dashboard` client.
   # See runbooks/health-dashboard-operator-access.md. Rendering without the
   # dashboard ingress or without TLS also needs
   # --set global.healthDashboardOperatorAccess=false (the chart fails closed).
+  # The live Dev release does not read this file: it passes
+  # values-dev-operator-access.yaml instead (keep both in step).
   healthDashboardOperatorAccess: true
   # MariaDB loses no scheduling or eviction contest to stateless pods on Dev
   # (Helm#576). Dev is a single-release cluster, so the chart creates the class.
@@ -209,6 +228,10 @@ consultingTypeService:
   releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 userService:
   springProfilesActive: "dev"
+  # UserService#1845: digital group appointments only for the Springfield test
+  # tenant (2), for the live call test. Keep it empty on every other environment.
+  calendarGroups:
+    matrixIdentityTenants: "2"
   # Dev mailbox QA explicitly exercises all seven App mail languages. This is
   # not human language approval and must not be copied to production values.
   emailAllowUnreviewedLocales: true
