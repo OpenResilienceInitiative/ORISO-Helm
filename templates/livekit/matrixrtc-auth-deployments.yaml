@@ -114,6 +114,17 @@ spec:
               value: "http://userservice:8080/internal/matrixrtc/call-policy"
             - name: MATRIXRTC_CALL_POLICY_TOKEN_FILE
               value: /run/secrets/call-policy-token
+            {{- $rateLimit := .Values.matrixrtcAuth.rateLimit | default dict }}
+            {{- range $key, $env := dict "windowMs" "MATRIXRTC_RATE_LIMIT_WINDOW_MS" "maxRequests" "MATRIXRTC_RATE_LIMIT_MAX_REQUESTS" }}
+            {{- $raw := toString (get $rateLimit $key) }}
+            {{- if not (has $raw (list "" "<nil>")) }}
+            {{- if not (regexMatch "^[1-9][0-9]*$" $raw) }}
+            {{- fail (printf "matrixrtcAuth.rateLimit.%s must be a positive integer" $key) }}
+            {{- end }}
+            - name: {{ $env }}
+              value: {{ $raw | quote }}
+            {{- end }}
+            {{- end }}
           ports:
             - name: http
               containerPort: 3010
