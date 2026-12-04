@@ -113,6 +113,16 @@ signoz:
     devSQLiteFilesystemGroup: 65532
     env:
       signoz_global_external__url: "https://dev.oriso.org/signoz"
+    # The central SigNoz stack runs on its own worker (#701): label and NoSchedule
+    # taint come from that node group. Apps don't tolerate the taint; the node
+    # agent and the CSI node pods tolerate every taint and still run there.
+    nodeSelector: &signozNode
+      oriso.io/node-role: signoz
+    tolerations: &signozTaint
+      - key: oriso.io/node-role
+        operator: Equal
+        value: signoz
+        effect: NoSchedule
   clickhouse:
     # Measured on Dev, 2026-11-03: 1.2-2.6 GiB in use, largest healthy merge 486 MiB.
     # ClickHouse caps itself at 90% of the limit instead of filling the 7.57 GiB worker.
@@ -165,6 +175,17 @@ signoz:
         <clickhouse>
           <trace_log remove="1"/>
         </clickhouse>
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
+    zookeeper:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
+    clickhouseOperator:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
+  telemetryStoreMigrator:
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
   # Add values-dev-clickhouse-signal-backup.yaml only for an approved rollout.
   orisoDataProtection:
     signalBackup:
@@ -175,16 +196,22 @@ signoz:
         enabled: true
     additionalEnvs:
       ORISO_DEPLOYMENT_ENVIRONMENT: "dev"
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
   orisoIngress:
     devAliasRedirect: true
   # Replaces the hand-applied, keyed MCP server (#304); callers bring their own key.
   orisoMcpServer:
     enabled: true
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
 
 # Node agent (pod logs, host and kubelet metrics) and cluster collector.
 signozCollector:
   enabled: true
   clusterName: "oriso-dev"
+  clusterNodeSelector: *signozNode
+  clusterTolerations: *signozTaint
 
 healthDashboard:
   ingress:
