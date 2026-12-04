@@ -218,6 +218,13 @@ global:
       requireCheckScript: false
 
 matrix:
+  # Upgrade guard for calls. From v1.164.0 (element-hq/synapse#20257) the
+  # MSC4140 delayed-event endpoints require an access token. matrix-js-sdk
+  # 39.2.0 to 41.6.x (Element Call uses 39.4.0) restarts the call's delayed
+  # leave event without one, so the participant drops out about 1 s after
+  # joining. Before going above 1.163.x, move Element Call to matrix-js-sdk
+  # >= 41.7.0, keep the Frontend off 39.2.0-41.6.x, and keep one two-person
+  # call joined for more than 60 s.
   image: "matrixdotorg/synapse:v1.158.0"
   # Synapse container resources. Synapse is a single Python process; CFS
   # throttling at the limit delays every client request, including the
