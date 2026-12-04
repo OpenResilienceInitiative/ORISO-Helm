@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Render guard: Synapse CPU comes from values. Dev keeps the 500m/1500m CPU
 that ended CFS throttling of Synapse on 2026-11-21 (MatrixRTC token checks
-timed out behind it), and a values file without matrix.resources keeps the
+timed out behind it), the production overlay carries the same CPU (call
+performance B7), and a values file without matrix.resources keeps the
 previous fixed values."""
 
 from __future__ import annotations
@@ -64,6 +65,14 @@ def main() -> int:
     assert dev["requests"]["cpu"] == "500m", dev
     assert dev["limits"]["cpu"] == "1500m", dev
     assert dev["limits"]["memory"] == "1Gi", dev
+
+    # Production gets the same CPU headroom as Dev (call performance B7): the
+    # 500m default limit throttled Synapse under call load on Dev.
+    prod = render("-f", os.path.join(CHART_DIR, "values-prod.yaml"))
+    assert prod == {
+        "requests": {"cpu": "500m", "memory": "512Mi"},
+        "limits": {"cpu": "1500m", "memory": "1Gi"},
+    }, prod
 
     fallback = render("--set", "matrix.resources=null")
     assert fallback == default, fallback
