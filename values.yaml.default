@@ -312,7 +312,7 @@ matrix:
 
 elementCall:
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/element-call:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/element-call:2.0.20"
   # Port nginx listens on inside the image: 8080 for images built since
   # ORISO-ElementCall#53. Set 80 (or leave unset) only for an older image; the
   # chart then adds the low-port sysctl. The Service stays on port 80.
@@ -388,7 +388,7 @@ mediaScanner:
 admin:
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-admin"
-  imageVersion: "2.0.19"
+  imageVersion: "2.0.20"
 # MongoDB
 online-counseling-mongodb:
   # Size container requests and limits in the environment overlay.
@@ -481,10 +481,10 @@ matrixrtcAuth:
   # The dev branch tracks the dev tag; release branches pin these by digest
   # because they are the LiveKit authorization boundary.
   gateway:
-    image: "ghcr.io/openresilienceinitiative/matrixrtc-auth-policy-gateway:2.0.19"
+    image: "ghcr.io/openresilienceinitiative/matrixrtc-auth-policy-gateway:2.0.20"
     pullPolicy: ""
   upstream:
-    image: "ghcr.io/openresilienceinitiative/matrixrtc-authorization-service:2.0.19"
+    image: "ghcr.io/openresilienceinitiative/matrixrtc-authorization-service:2.0.20"
     pullPolicy: ""
   service:
     port: 3010
@@ -555,7 +555,7 @@ online-counseling-keycloak:
   # Multiple replicas use JDBC discovery and private readiness checks.
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-keycloak"
-  imageVersion: "2.0.19"
+  imageVersion: "2.0.20"
 
   dbVendor: "mariadb"
   dbServer: "mariadb"
@@ -577,7 +577,7 @@ online-counseling-keycloak:
 # Agency service
 agencyService:
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/oriso-agencyservice:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/oriso-agencyservice:2.0.20"
   # Deletion-log outbox (OBP 2.1 #130). With task identities on, an AgencyService image older
   # than ORISO-AgencyService#356 refuses to start once DELETION_AUDIT_READ is required. Switch this
   # on in the same release that deploys that image; until then the outbox stays unreadable.
@@ -598,7 +598,7 @@ agencyService:
 consultingTypeService:
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-consultingtypeservice"
-  imageVersion: "2.0.19"
+  imageVersion: "2.0.20"
   serviceURL: "http://consultingtypeservice:8080"
 
   keycloakResource: "consultingtype-service"
@@ -634,7 +634,7 @@ tenantService:
   systemEmailDeliveryServiceClient: ""
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-tenantservice"
-  imageVersion: "2.0.19"
+  imageVersion: "2.0.20"
   springProfilesActive: "prod"
   liquibaseChangeLog: "classpath:db/changelog/tenantservice-master.xml"
   liquibaseContexts: "seed"
@@ -713,7 +713,7 @@ userService:
     requestsPerSecond: 5
     burstMultiplier: 2
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/oriso-userservice:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/oriso-userservice:2.0.20"
   serviceURL: "http://userservice:8080"
 
   springProfilesActive: "prod"
@@ -805,7 +805,7 @@ userService:
 # Frontend
 frontend:
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/oriso-frontend:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/oriso-frontend:2.0.20"
 
 # networkPolicies.keycloakIngress.enabled defaults to false. Specify
 # networkPolicies.keycloakIngress.externalNginxNamespace for a separate controller.
@@ -829,7 +829,7 @@ ipAnonymizer:
   # Above 1 needs a shared session key (sessionKey in secrets.yaml, or
   # sessionKeySecretName), so all pods derive the same X-Anon-Id; the render fails otherwise (ORISO-Helm#544).
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/ip-anonymizer:2.0.19"
+  image: "ghcr.io/openresilienceinitiative/ip-anonymizer:2.0.20"
   # The stateless image needs ANON_SESSION_KEY. Prefer ipAnonymizer.sessionKey in
   # secrets.yaml (the chart renders the Secret). Or name an existing Secret in the
   # release namespace with ANON_SESSION_KEY set to a standard-base64 32-byte key.
@@ -986,7 +986,7 @@ healthDashboard:
     authSecret: "health-dashboard-basic-auth"
   image:
     repository: ghcr.io/openresilienceinitiative/health-dashboard
-    tag: "2.0.19"
+    tag: "2.0.20"
     pullPolicy: ""
   replicas: 1
   namespace: ""
