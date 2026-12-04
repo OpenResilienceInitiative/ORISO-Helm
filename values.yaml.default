@@ -481,10 +481,10 @@ matrixrtcAuth:
   # The dev branch tracks the dev tag; release branches pin these by digest
   # because they are the LiveKit authorization boundary.
   gateway:
-    image: "ghcr.io/openresilienceinitiative/matrixrtc-auth-policy-gateway:2.0.20"
+    image: "ghcr.io/openresilienceinitiative/matrixrtc-auth-policy-gateway:2.0.19"
     pullPolicy: ""
   upstream:
-    image: "ghcr.io/openresilienceinitiative/matrixrtc-authorization-service:2.0.20"
+    image: "ghcr.io/openresilienceinitiative/matrixrtc-authorization-service:2.0.19"
     pullPolicy: ""
   service:
     port: 3010
@@ -555,7 +555,7 @@ online-counseling-keycloak:
   # Multiple replicas use JDBC discovery and private readiness checks.
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-keycloak"
-  imageVersion: "2.0.20"
+  imageVersion: "2.0.19"
 
   dbVendor: "mariadb"
   dbServer: "mariadb"
@@ -598,7 +598,7 @@ agencyService:
 consultingTypeService:
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-consultingtypeservice"
-  imageVersion: "2.0.20"
+  imageVersion: "2.0.19"
   serviceURL: "http://consultingtypeservice:8080"
 
   keycloakResource: "consultingtype-service"
@@ -829,7 +829,7 @@ ipAnonymizer:
   # Above 1 needs a shared session key (sessionKey in secrets.yaml, or
   # sessionKeySecretName), so all pods derive the same X-Anon-Id; the render fails otherwise (ORISO-Helm#544).
   replicas: 1
-  image: "ghcr.io/openresilienceinitiative/ip-anonymizer:2.0.20"
+  image: "ghcr.io/openresilienceinitiative/ip-anonymizer:2.0.19"
   # The stateless image needs ANON_SESSION_KEY. Prefer ipAnonymizer.sessionKey in
   # secrets.yaml (the chart renders the Secret). Or name an existing Secret in the
   # release namespace with ANON_SESSION_KEY set to a standard-base64 32-byte key.
@@ -986,7 +986,7 @@ healthDashboard:
     authSecret: "health-dashboard-basic-auth"
   image:
     repository: ghcr.io/openresilienceinitiative/health-dashboard
-    tag: "2.0.20"
+    tag: "2.0.19"
     pullPolicy: ""
   replicas: 1
   namespace: ""
