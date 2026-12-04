@@ -123,6 +123,10 @@ signoz:
         memory: 2Gi
       limits:
         memory: 3584Mi
+    # The live data claim is 25Gi; the 20Gi default would ask Kubernetes to
+    # shrink it, which it refuses (from #620).
+    persistence:
+      size: 25Gi
     files:
       # The mark, primary-index and index-mark caches default to 5 GiB each,
       # more than the whole limit. Live on Dev since 2 Dec 2026 (Helm#583).

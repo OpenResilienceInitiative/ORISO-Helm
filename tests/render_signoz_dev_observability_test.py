@@ -880,6 +880,11 @@ def assert_clickhouse_memory_on_dev() -> None:
     }]
     # The default caches (5 GiB each) would not fit under that limit (Helm#583).
     [chi] = [doc for doc in docs if doc.get("kind") == "ClickHouseInstallation"]
+    # The live data claim is 25Gi; a smaller template would ask to shrink it.
+    assert [
+        claim["spec"]["resources"]["requests"]["storage"]
+        for claim in chi["spec"]["templates"]["volumeClaimTemplates"]
+    ] == ["25Gi"]
     caches = chi["spec"]["configuration"]["files"]["config.d/97-oriso-cache-size.xml"]
     for setting, size in (("mark_cache_size", 536870912), ("primary_index_cache_size", 268435456),
                           ("index_mark_cache_size", 268435456)):
