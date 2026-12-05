@@ -10,6 +10,9 @@
 
 # Gate sign-in traffic on Keycloak's private application readiness check.
 online-counseling-keycloak:
+  keycloakResources:
+    requests: { cpu: 100m, memory: 832Mi }
+    limits: { cpu: "3", memory: 1536Mi }
   keycloakProbes:
     useManagementPort: true
 
@@ -123,15 +126,50 @@ signoz:
         operator: Equal
         value: signoz
         effect: NoSchedule
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits: { cpu: 1, memory: 512Mi }
   clickhouse:
+    zookeeper:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
+      # ZOO_HEAP_SIZE is 1024 MB; measured peak 1008 MiB.
+      resources:
+        requests: { cpu: 100m, memory: 1Gi }
+        limits: { cpu: 1, memory: 1536Mi }
+    clickhouseOperator:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
+      resources:
+        requests: { cpu: 10m, memory: 64Mi }
+        limits: { cpu: 500m, memory: 256Mi }
+      metricsExporter:
+        resources:
+          requests: { cpu: 10m, memory: 32Mi }
+          limits: { cpu: 200m, memory: 128Mi }
     # Measured on Dev, 2026-11-03: 1.2-2.6 GiB in use, largest healthy merge 486 MiB.
-    # ClickHouse caps itself at 90% of the limit instead of filling the 7.57 GiB worker.
+    # Since trace_log and metric_log stopped (6 Nov), resident memory peaked at
+    # 1.72 GiB (30 Nov) and merges at 655 MiB. ClickHouse caps itself at 90% of
+    # the limit (3.15 GiB here) and refuses work above it instead of being killed.
     resources:
       requests:
         memory: 2Gi
       limits:
-        memory: 4Gi
+        memory: 3584Mi
+    # The live data claim is 25Gi; the 20Gi default would ask Kubernetes to
+    # shrink it, which it refuses (from #620).
+    persistence:
+      size: 25Gi
     files:
+      # The mark, primary-index and index-mark caches default to 5 GiB each,
+      # more than the whole limit. Live on Dev since 2 Dec 2026 (Helm#583).
+      config.d/97-oriso-cache-size.xml: |
+        <clickhouse>
+            <!-- Dev: caches sized for a 3.5Gi container, not the 5 GiB defaults. -->
+            <mark_cache_size>536870912</mark_cache_size>
+            <primary_index_cache_size>268435456</primary_index_cache_size>
+            <index_mark_cache_size>268435456</index_mark_cache_size>
+        </clickhouse>
       # Apply per installation so the operator reconciles the changed files.
       # Layered Pre-Dev inherits the policy. Later files may disable a writer.
       config.d/98-oriso-system-log-retention.xml: |
@@ -177,12 +215,6 @@ signoz:
         </clickhouse>
     nodeSelector: *signozNode
     tolerations: *signozTaint
-    zookeeper:
-      nodeSelector: *signozNode
-      tolerations: *signozTaint
-    clickhouseOperator:
-      nodeSelector: *signozNode
-      tolerations: *signozTaint
   telemetryStoreMigrator:
     nodeSelector: *signozNode
     tolerations: *signozTaint
@@ -191,6 +223,10 @@ signoz:
     signalBackup:
       enabled: false
   otelCollector:
+    # 1Gi as in #437: memory_limiter takes 80% of it. Dev's hand-kept values lacked it.
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+      limits: { cpu: 2, memory: 1Gi }
     ports:
       otlp-e2e:
         enabled: true
@@ -205,15 +241,24 @@ signoz:
     enabled: true
     nodeSelector: *signozNode
     tolerations: *signozTaint
+    resources:
+      requests: { cpu: 25m, memory: 128Mi }
+      limits: { cpu: 500m, memory: 512Mi }
 
 # Node agent (pod logs, host and kubelet metrics) and cluster collector.
 signozCollector:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }
   enabled: true
   clusterName: "oriso-dev"
   clusterNodeSelector: *signozNode
   clusterTolerations: *signozTaint
 
 healthDashboard:
+  resources:
+    requests: { cpu: 10m, memory: 96Mi }
+    limits: { cpu: 500m, memory: 192Mi }
   ingress:
     enabled: true
     # Public status page on Dev (product decision 25 Nov 2026); the operator
@@ -225,6 +270,9 @@ healthDashboard:
     authSecret: "health-dashboard-basic-auth"
 
 storybook:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 500m, memory: 128Mi }
   enabled: true
   image: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
   adminImage: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
@@ -237,6 +285,9 @@ storybook:
 
 # Spring "dev" profile for the backend services (verbose errors, dev wiring).
 agencyService:
+  resources:
+    requests: { cpu: 100m, memory: 768Mi }
+    limits: { cpu: 3, memory: 1280Mi }
   springProfilesActive: "dev"
   liquibaseContexts: "seed"
 tenantService:
@@ -248,12 +299,19 @@ tenantService:
     from: "2026-11-07T00:00:00"
     to: "2026-11-07T23:59:59"
 consultingTypeService:
+  resources:
+    requests: { cpu: 100m, memory: 704Mi }
+    limits: { cpu: 3, memory: 1Gi }
   liquibaseContexts: "seed"
   # Frontend#1979 (OBP 2.1 #101): e-mail notification settings are QA'd on Dev.
   # values-pre-dev.yaml clears it again; prod keeps the value stored in MongoDB.
   # enableDeviceDehydration: ORISO-Frontend#2637, pairs with matrix.dehydratedDevices.
   releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 userService:
+  # Requests and limits: pod metrics 23-30 Nov 2026 (#583); JVM limits leave room above MaxRAMPercentage=75.
+  resources:
+    requests: { cpu: 100m, memory: 1536Mi }
+    limits: { cpu: 3, memory: 2Gi }
   springProfilesActive: "dev"
   # UserService#1845: digital group appointments only for the Springfield test
   # tenant (2), for the live call test. Keep it empty on every other environment.
@@ -351,6 +409,14 @@ matrix:
       perSecond: 5
       burstCount: 100
 matrixrtcAuth:
+  gateway:
+    resources:
+      requests: { cpu: 10m, memory: 96Mi }
+      limits: { cpu: 500m, memory: 192Mi }
+  upstream:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { cpu: 200m, memory: 128Mi }
   membershipReaderUserId: "@matrixrtc-auth:matrix.oriso.org"
 
 # Remove a person whose call access ends (moderator ban, revoked guest seat;
@@ -383,3 +449,46 @@ mediaScanner:
     - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     - "audio/webm"
     - "video/webm"
+
+addonService:
+  resources:
+    requests: { cpu: 50m, memory: 640Mi }
+    limits: { cpu: 2, memory: 1Gi }
+
+frontend:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 1, memory: 256Mi }
+
+elementCall:
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 200m, memory: 64Mi }
+
+livekit:
+  resources:
+    requests: { cpu: 200m, memory: 128Mi }
+    limits: { cpu: 3, memory: 512Mi }
+
+online-counseling-mongodb:
+  resources:
+    requests: { cpu: 150m, memory: 512Mi }
+    limits: { cpu: 2, memory: 1Gi }
+
+online-counseling-rabbitmq:
+  resources:
+    requests: { cpu: 50m, memory: 160Mi }
+    limits: { cpu: 1, memory: 384Mi }
+
+online-counseling-redis:
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  exporterResources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 100m, memory: 64Mi }
+
+nginxController:
+  resources:
+    requests: { cpu: 100m, memory: 160Mi }
+    limits: { cpu: "1", memory: 512Mi }

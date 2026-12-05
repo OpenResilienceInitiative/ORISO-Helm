@@ -57,6 +57,10 @@ spec:
               readOnly: true
       containers:
         - name: gateway
+          {{- with .Values.matrixrtcAuth.gateway.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           image: {{ include "oriso.immutableImage" (list "matrixrtcAuth.gateway.image" .Values.matrixrtcAuth.gateway.image) | quote }}
           imagePullPolicy: {{ default (include "oriso.imagePullPolicy" .) .Values.matrixrtcAuth.gateway.pullPolicy | quote }}
           securityContext:
@@ -210,6 +214,10 @@ spec:
                   key: REDIS_DEFAULT_PASS
       containers:
         - name: authorization-service
+          {{- with .Values.matrixrtcAuth.upstream.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           image: {{ include "oriso.immutableImage" (list "matrixrtcAuth.upstream.image" .Values.matrixrtcAuth.upstream.image) | quote }}
           imagePullPolicy: {{ default (include "oriso.imagePullPolicy" .) .Values.matrixrtcAuth.upstream.pullPolicy | quote }}
           securityContext:

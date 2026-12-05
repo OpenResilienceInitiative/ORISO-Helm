@@ -875,10 +875,22 @@ def clickhouse_resources(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def assert_clickhouse_memory_on_dev() -> None:
     # A limit stops ClickHouse taking the whole worker; the request lets the
     # scheduler see what it really uses.
-    assert clickhouse_resources(render("values-dev.yaml")) == [{
+    docs = render("values-dev.yaml")
+    assert clickhouse_resources(docs) == [{
         "requests": {"cpu": "100m", "memory": "2Gi"},
-        "limits": {"memory": "4Gi"},
+        "limits": {"memory": "3584Mi"},
     }]
+    # The default caches (5 GiB each) would not fit under that limit (Helm#583).
+    [chi] = [doc for doc in docs if doc.get("kind") == "ClickHouseInstallation"]
+    # The live data claim is 25Gi; a smaller template would ask to shrink it.
+    assert [
+        claim["spec"]["resources"]["requests"]["storage"]
+        for claim in chi["spec"]["templates"]["volumeClaimTemplates"]
+    ] == ["25Gi"]
+    caches = chi["spec"]["configuration"]["files"]["config.d/97-oriso-cache-size.xml"]
+    for setting, size in (("mark_cache_size", 536870912), ("primary_index_cache_size", 268435456),
+                          ("index_mark_cache_size", 268435456)):
+        assert f"<{setting}>{size}</{setting}>" in caches, setting
 
 
 def assert_signal_backup(dev: dict[tuple[str, str], dict[str, Any]]) -> None:
