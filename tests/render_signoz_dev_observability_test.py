@@ -752,7 +752,9 @@ def assert_retain_hook_and_tolerations() -> None:
     assert cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["tolerations"] == [toleration]
     signoz = docs[("StatefulSet", "caritas-signoz")]
     assert signoz["spec"]["template"]["spec"]["tolerations"] == [toleration]
-    cron = next(doc for kind, doc in render_dev_with({}).items() if kind[0] == "CronJob" and "data-protection" in kind[1])
+    # Dev itself tolerates the SigNoz node taint (#701), so clear it to check the untolerated case.
+    untolerated = render_dev_with({"signoz": {"signoz": {"tolerations": []}}})
+    cron = next(doc for kind, doc in untolerated.items() if kind[0] == "CronJob" and "data-protection" in kind[1])
     assert "tolerations" not in cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 
 

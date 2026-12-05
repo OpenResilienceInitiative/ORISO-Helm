@@ -116,16 +116,30 @@ signoz:
     devSQLiteFilesystemGroup: 65532
     env:
       signoz_global_external__url: "https://dev.oriso.org/signoz"
+    # The central SigNoz stack runs on its own worker (#701): label and NoSchedule
+    # taint come from that node group. Apps don't tolerate the taint; the node
+    # agent and the CSI node pods tolerate every taint and still run there.
+    nodeSelector: &signozNode
+      oriso.io/node-role: signoz
+    tolerations: &signozTaint
+      - key: oriso.io/node-role
+        operator: Equal
+        value: signoz
+        effect: NoSchedule
     resources:
       requests: { cpu: 100m, memory: 128Mi }
       limits: { cpu: 1, memory: 512Mi }
   clickhouse:
     zookeeper:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
       # ZOO_HEAP_SIZE is 1024 MB; measured peak 1008 MiB.
       resources:
         requests: { cpu: 100m, memory: 1Gi }
         limits: { cpu: 1, memory: 1536Mi }
     clickhouseOperator:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
       resources:
         requests: { cpu: 10m, memory: 64Mi }
         limits: { cpu: 500m, memory: 256Mi }
@@ -199,6 +213,11 @@ signoz:
         <clickhouse>
           <trace_log remove="1"/>
         </clickhouse>
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
+  telemetryStoreMigrator:
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
   # Add values-dev-clickhouse-signal-backup.yaml only for an approved rollout.
   orisoDataProtection:
     signalBackup:
@@ -213,11 +232,15 @@ signoz:
         enabled: true
     additionalEnvs:
       ORISO_DEPLOYMENT_ENVIRONMENT: "dev"
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
   orisoIngress:
     devAliasRedirect: true
   # Replaces the hand-applied, keyed MCP server (#304); callers bring their own key.
   orisoMcpServer:
     enabled: true
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
     resources:
       requests: { cpu: 25m, memory: 128Mi }
       limits: { cpu: 500m, memory: 512Mi }
@@ -229,6 +252,8 @@ signozCollector:
     limits: { cpu: 500m, memory: 512Mi }
   enabled: true
   clusterName: "oriso-dev"
+  clusterNodeSelector: *signozNode
+  clusterTolerations: *signozTaint
 
 healthDashboard:
   resources:
