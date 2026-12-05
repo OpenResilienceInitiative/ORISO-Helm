@@ -23,6 +23,10 @@ spec:
         {{- include "oriso.podSecurityContext" (dict "user" 999 "fsGroup" 999) | nindent 8 }}
       containers:
         - name: redis
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           image: {{ .Values.imageName }}:{{ .Values.imageVersion }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           ports:
@@ -67,6 +71,10 @@ spec:
               name: redis-data
 
         - name: redis-exporter
+          {{- with .Values.exporterResources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           image: oliver006/redis_exporter:latest
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           ports:
