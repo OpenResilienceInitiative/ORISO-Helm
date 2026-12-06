@@ -118,6 +118,15 @@ class LivekitRtcRenderTest(unittest.TestCase):
                 self.assertIn("apply only without matrixrtcLifecycle", result.stderr)
         self.assertEqual(helm(*lifecycle).returncode, 0, "lifecycle alone must still render")
 
+    def test_dev_overlay_enables_the_settings(self):
+        config = livekit_config(render("-f", os.path.join(CHART_DIR, "values-dev.yaml")))
+        self.assertEqual(config["rtc"], {
+            "use_external_ip": True,
+            "udp_port": 7882,
+            "interfaces": {"includes": ["eth0"]},
+        })
+        self.assertEqual(config["debug_handler"], {"port": 6060})
+
     def test_default_image_is_1_13_11(self):
         self.assertEqual(livekit_image(render()), "docker.io/livekit/livekit-server:v1.13.11")
 

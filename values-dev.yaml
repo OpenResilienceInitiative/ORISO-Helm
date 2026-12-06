@@ -469,6 +469,15 @@ livekit:
   resources:
     requests: { cpu: 200m, memory: 128Mi }
     limits: { cpu: 3, memory: 512Mi }
+  # Helm#627: advertise only the public interface and use one UDP port. eth0 is
+  # the public, default-route interface on every Dev node (checked 2026-12-06).
+  # Roll out only after the Hetzner firewall allows inbound UDP 7882 to the workers.
+  rtc:
+    udpPort: 7882
+    interfaces: [eth0]
+  # Helm#627 CPU profile only. The node firewall drops TCP 6060 from outside
+  # (checked 2026-12-06); set back to 0 once the profile is captured.
+  debugHandlerPort: 6060
 
 online-counseling-mongodb:
   resources:
