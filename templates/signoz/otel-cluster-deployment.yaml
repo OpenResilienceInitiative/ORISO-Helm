@@ -32,6 +32,14 @@ spec:
       serviceAccountName: {{ $name }}
       securityContext:
         {{- include "oriso.podSecurityContext" (dict) | nindent 8 }}
+      {{- with get $c "clusterNodeSelector" }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with get $c "clusterTolerations" }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       volumes:
         - name: otel-deployment-config-vol
           configMap:

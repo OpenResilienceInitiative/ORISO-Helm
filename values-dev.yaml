@@ -113,7 +113,28 @@ signoz:
     devSQLiteFilesystemGroup: 65532
     env:
       signoz_global_external__url: "https://dev.oriso.org/signoz"
+    # The central SigNoz stack runs on its own worker (#701): label and NoSchedule
+    # taint come from that node group. Apps don't tolerate the taint; the node
+    # agent and the CSI node pods tolerate every taint and still run there.
+    # Requests and limits come from the chart defaults (#701).
+    nodeSelector: &signozNode
+      oriso.io/node-role: signoz
+    tolerations: &signozTaint
+      - key: oriso.io/node-role
+        operator: Equal
+        value: signoz
+        effect: NoSchedule
   clickhouse:
+    zookeeper:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
+    clickhouseOperator:
+      nodeSelector: *signozNode
+      tolerations: *signozTaint
+    # The live data claim is 25Gi; the 20Gi default would ask Kubernetes to
+    # shrink it, which it refuses (from #620).
+    persistence:
+      size: 25Gi
     files:
       # Apply per installation so the operator reconciles the changed files.
       # Layered Pre-Dev inherits the policy. Later files may disable a writer.
@@ -158,6 +179,11 @@ signoz:
         <clickhouse>
           <trace_log remove="1"/>
         </clickhouse>
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
+  telemetryStoreMigrator:
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
   # Add values-dev-clickhouse-signal-backup.yaml only for an approved rollout.
   orisoDataProtection:
     signalBackup:
@@ -168,16 +194,22 @@ signoz:
         enabled: true
     additionalEnvs:
       ORISO_DEPLOYMENT_ENVIRONMENT: "dev"
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
   orisoIngress:
     devAliasRedirect: true
   # Replaces the hand-applied, keyed MCP server (#304); callers bring their own key.
   orisoMcpServer:
     enabled: true
+    nodeSelector: *signozNode
+    tolerations: *signozTaint
 
 # Node agent (pod logs, host and kubelet metrics) and cluster collector.
 signozCollector:
   enabled: true
   clusterName: "oriso-dev"
+  clusterNodeSelector: *signozNode
+  clusterTolerations: *signozTaint
 
 healthDashboard:
   ingress:
@@ -221,6 +253,10 @@ consultingTypeService:
   releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 userService:
   springProfilesActive: "dev"
+  # UserService#1845: digital group appointments only for the Springfield test
+  # tenant (2), for the live call test. Keep it empty on every other environment.
+  calendarGroups:
+    matrixIdentityTenants: "2"
   # Dev mailbox QA explicitly exercises all seven App mail languages. This is
   # not human language approval and must not be copied to production values.
   emailAllowUnreviewedLocales: true

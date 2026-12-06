@@ -694,6 +694,11 @@ userService:
   # have been deployed together and the operator has verified tenant origins.
   groupAppointmentMail:
     enabled: "false"
+  # UserService#1845: tenant ids (comma-separated) that may hold digital group
+  # appointments with an encrypted room and call. Empty keeps them off; add a
+  # tenant only after the live call test proves that revoking access cuts the call.
+  calendarGroups:
+    matrixIdentityTenants: ""
   # Provision/rotate this existing Secret outside anonymous requests before enabling
   # the new identity suggestions UI. Without it, suggestions fail closed with 503.
   # The Synapse credential has admin privileges; the lookup code uses only GET.
@@ -891,6 +896,8 @@ signoz:
   # without one the server answers 401.
   orisoMcpServer:
     enabled: false
+    nodeSelector: {}
+    tolerations: []
     image: "docker.io/signoz/signoz-mcp-server:v0.20.0@sha256:b739763a41a0e50741c886fceb9bf2acae45b8adba22d313e1960b35cd5880af"
     # Upstream asks for at least 512Mi in containers.
     # Chart default: `signozMcpServer` in oriso.resourceDefaults (templates/_helpers.tpl). Keys set here deep-merge over it
@@ -954,6 +961,10 @@ signoz:
 # SigNoz node and cluster collectors. Requires signoz.enabled=true.
 signozCollector:
   enabled: false
+  # Placement of the cluster collector Deployment only. The node agent DaemonSet
+  # tolerates every taint and runs on all nodes.
+  clusterNodeSelector: {}
+  clusterTolerations: []
   clusterName: ""
   image:
     repository: docker.io/otel/opentelemetry-collector-contrib

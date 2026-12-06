@@ -703,6 +703,11 @@ spec:
                 configMapKeyRef:
                   key: GROUP_APPOINTMENT_MAIL_ENABLED
                   name: userservice-configmap-env
+            - name: CALENDAR_GROUPS_MATRIX_IDENTITY_TENANTS
+              valueFrom:
+                configMapKeyRef:
+                  key: CALENDAR_GROUPS_MATRIX_IDENTITY_TENANTS
+                  name: userservice-configmap-env
             - name: SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI
               valueFrom:
                 configMapKeyRef:
