@@ -506,7 +506,7 @@ livekit:
   # hostNetwork ports — the replica must fully terminate before its replacement starts.
   deploymentStrategy: Recreate
   terminationGracePeriodSeconds: 60
-  image: "docker.io/livekit/livekit-server:v1.13.5"
+  image: "docker.io/livekit/livekit-server:v1.13.11"
   # Optional private signed-webhook receiver. Empty uses the chart's upstream
   # MatrixRTC authorization Service in the same namespace.
   legacyWebhookUrl: ""
@@ -514,8 +514,22 @@ livekit:
     # Pre-provision this Secret outside Helm for the same release-history boundary.
     name: "livekit-config-runtime"
     key: "config.yaml"
+  # ICE on the host-network SFU (Helm#627). Ignored when matrixrtcLifecycle is
+  # enabled; that mode sets its own RTC flags. With the defaults below LiveKit
+  # advertises every host interface and gives each call random UDP ports.
+  rtc:
+    # One UDP port for all ICE media (LiveKit rtc.udp_port). 0 = off. Open it
+    # for inbound UDP at the node firewall before enabling.
+    udpPort: 0
+    # Interface names whose addresses LiveKit advertises (rtc.interfaces.includes),
+    # e.g. [eth0]. Empty = all. A name missing on the node leaves no candidate there.
+    interfaces: []
+  # pprof listener (LiveKit debug_handler.port). 0 = off. It binds every address,
+  # so with hostNetwork it opens on the node's public IP: use only a port the
+  # node firewall drops, and set it back to 0 after profiling.
+  debugHandlerPort: 0
   # ICE fallback for restrictive client networks (ORISO-Frontend#1828).
-  # LiveKit offers UDP 50000-60000 and ICE/TCP 7881 on the node's public IP.
+  # LiveKit offers UDP (rtc above) and ICE/TCP 7881 on the node's public IP.
   # A client network that blocks both cannot build a peer connection and the
   # call ends after ~15-30 s with "ConnectionError: could not establish pc
   # connection". The embedded TURN server adds relay candidates on ports that
