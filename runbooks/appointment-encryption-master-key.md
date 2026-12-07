@@ -16,9 +16,16 @@ backups.
 - Never put the key into Git, a values file, `secrets.yaml`, a ticket, Slack or a
   log. The chart only references the Secret by name.
 - Only the UserService pod mounts the Secret. The chart does not restrict who else
-  can read Secrets in the namespace: check that only cluster operators have `get`
-  on Secrets there (`kubectl auth can-i get secret/userservice-appointment-key
-  -n "$NAMESPACE" --as=<user>`), and do not grant it to support or CI accounts.
+  can read Secrets in the namespace. `get`, `list` and `watch` on Secrets all return
+  the key, so check all three for every account that is not a cluster operator:
+
+  ```bash
+  for verb in get list watch; do
+    printf '%s: ' "$verb"; kubectl auth can-i "$verb" secrets -n "$NAMESPACE" --as=<user>
+  done
+  ```
+
+  Every answer must be `no`. Do not grant any of these verbs to support or CI accounts.
 - Secrets must be encrypted at rest in the cluster's datastore (ADR-042 §4). On
   k3s check `k3s secrets-encrypt status` on a server node: `Encryption Status:
   Enabled`. If it is not, enable it before creating the key.
@@ -28,23 +35,67 @@ backups.
 ## Create the key for an environment
 
 Run on an operator machine with `kubectl` access to the environment's namespace.
+The block runs in a subshell and stops at the first failure. It never overwrites
+an existing key file and never replaces an existing Secret.
 
 ```bash
 NAMESPACE=<namespace>
 KEY_ID=$(date -u +%Y%m)          # e.g. 202612; at most 32 characters
-umask 077
-openssl rand -base64 32 > appointment-master-key
-kubectl -n "$NAMESPACE" create secret generic userservice-appointment-key \
-  --from-file=master-key=appointment-master-key \
-  --from-literal=master-key-id="$KEY_ID"
+(
+  set -o errexit -o nounset -o noclobber
+  umask 077
+  if kubectl -n "$NAMESPACE" get secret userservice-appointment-key >/dev/null 2>&1; then
+    echo "userservice-appointment-key exists already: see 'The Secret exists already'" >&2
+    exit 1
+  fi
+  openssl rand -base64 32 > appointment-master-key   # noclobber: fails if the file exists
+  kubectl -n "$NAMESPACE" create secret generic userservice-appointment-key \
+    --from-file=master-key=appointment-master-key \
+    --from-literal=master-key-id="$KEY_ID"
+)
 ```
 
-Then store `appointment-master-key` and its id in the environment's key backup
-(password manager vault or offline medium agreed with Operations, **not** the
-MariaDB backup location), and delete the local file:
+If the block stops at `openssl` because `appointment-master-key` exists, a
+previous attempt left it behind. If no Secret exists yet, that file was never
+used: delete it (see below) and run the block again.
+
+### The Secret exists already
+
+The Secret is the key UserService uses; a local file may be from a failed
+retry. Do not create a new key. Back up the key **from the Secret**:
 
 ```bash
-shred -u appointment-master-key 2>/dev/null || rm -P appointment-master-key
+(
+  set -o errexit -o pipefail -o noclobber
+  umask 077
+  kubectl -n "$NAMESPACE" get secret userservice-appointment-key \
+    -o jsonpath='{.data.master-key}' | base64 -d > appointment-master-key
+)
+```
+
+Remove any older local `appointment-master-key` first (see below), so that it
+cannot be mistaken for the backup.
+
+### Back up the key and check the backup
+
+Store `appointment-master-key` and its id in the environment's key backup
+(password manager vault or offline medium agreed with Operations, **not** the
+MariaDB backup location). Then fetch the copy **from the backup** into
+`appointment-master-key.check` and compare it with the Secret without printing
+either value:
+
+```bash
+kubectl -n "$NAMESPACE" get secret userservice-appointment-key \
+  -o jsonpath='{.data.master-key}' | base64 -d \
+  | cmp -s - appointment-master-key.check && echo "backup matches" || echo "BACKUP DIFFERS"
+```
+
+Enable encryption only after `backup matches`. Then delete both local files:
+
+```bash
+for f in appointment-master-key appointment-master-key.check; do
+  shred -u "$f" 2>/dev/null || rm -P "$f"
+done
 ```
 
 ## Enable it in the chart
@@ -79,8 +130,9 @@ the id above.
 1. Restore the Secret from the key backup **before** UserService starts
    (same name, same `master-key` and `master-key-id`).
 2. Restore the database (see `mariadb-isolated-restore.md`).
-3. Start UserService. If it logs "A data key does not open with this master
-   key", the Secret belongs to another environment or another key id.
+3. Start UserService. If it stops with "Appointment data keys do not open with
+   the configured master key" or "…wrapped by a master key that is not configured",
+   the Secret belongs to another environment or another key id.
 
 ## Rotation
 
@@ -90,16 +142,25 @@ the id above.
   daily run (04:00) gives every tenant a new data key. Remove the value once done.
 - **Changing the master key** (new key and a new id), e.g. on suspicion that the
   master key itself leaked:
+  Every replica writes new data keys under its current master key, and the daily
+  run re-wraps old ones under it. A replica that does not know the new key cannot
+  open those keys, so change it in three rollouts. Let each rollout finish on every
+  replica before the next.
   1. Back up the new key apart from the database, as for the first key.
   2. In the same Secret set `previous-master-key` / `previous-master-key-id` to the
-     current values, and `master-key` / `master-key-id` to the new ones. Roll out
-     UserService. It refuses to start if a stored data key belongs to neither id.
-  3. The next daily run (04:00) re-wraps every data key under the new master key.
+     **new** key and id. `master-key` / `master-key-id` stay the old ones. Roll out
+     UserService. Nothing is written under the new key yet, but every replica can
+     open it.
+  3. Swap them: `master-key` / `master-key-id` become the new key, `previous-*` the
+     old one. Roll out. Every replica, old or new, now opens keys under both, so new
+     data keys and the re-wrap are safe during this rollout. UserService refuses to
+     start if a stored data key belongs to neither id or does not open.
+  4. The next daily run (04:00) re-wraps every data key under the new master key.
      The log line is `Appointment data keys re-wrapped under the current master key: <n>`.
      The data keys themselves do not change, so no appointment is re-encrypted.
-  4. Check: `SELECT master_key_id, COUNT(*) FROM appointment_data_key GROUP BY master_key_id`
+  5. Check: `SELECT master_key_id, COUNT(*) FROM appointment_data_key GROUP BY master_key_id`
      shows only the new id.
-  5. Remove the two `previous-*` keys from the Secret and roll out again. Old backups
+  6. Remove the two `previous-*` keys from the Secret and roll out again. Old backups
      still need the old master key; keep its backup as long as those database backups.
   If the old master key may have leaked together with a database copy, also set
   `rotateBefore` (above) so the data keys themselves are replaced.

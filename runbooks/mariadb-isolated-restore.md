@@ -59,8 +59,10 @@ retention job (OpenResilienceInitiative/ORISO-UserService#1880) has deleted sinc
 2. Keep UserService scaled to 0 while the schemas are imported, and keep ingress closed.
 3. Check `userService.appointmentRetention.dryRun` for the environment. While it is `true` (the
    chart default until the Dev dry run is accepted), the start-up run only counts and deletes
-   nothing: past rows from the dump stay readable. Restore only after the dry run has been switched
-   off there, or switch it off for this start.
+   nothing: past rows from the dump stay readable. Start UserService only once the dry-run counts
+   for this environment have been accepted and the dry run is switched off there. Do not switch it
+   off just for the restore. If acceptance is still pending, keep UserService at 0 and ingress
+   closed, and finish the dry-run review first.
 4. Start UserService. Its start-up run of the appointment retention deletes the rows that are past
    their period **before** the pod reports ready, so no request sees them. Every replica runs it
    before it reports ready, so no scaling down is needed.

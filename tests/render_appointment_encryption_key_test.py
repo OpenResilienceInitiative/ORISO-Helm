@@ -136,12 +136,14 @@ def test_on_without_an_existing_secret_map_fails_with_the_clear_message() -> Non
 
 
 def test_the_chart_owned_secret_is_refused() -> None:
-    result = render(
-        "userService.appointmentEncryption.enabled=true",
-        "userService.appointmentEncryption.existingSecret.name=userservice-secret",
-    )
-    assert result.returncode != 0
-    assert "chart-owned" in result.stderr
+    # keycloak-secret-env: charts/keycloak/templates/keycloak-secret.yaml.
+    for name in ("userservice-secret", "keycloak-backend-client-secrets", "keycloak-secret-env"):
+        result = render(
+            "userService.appointmentEncryption.enabled=true",
+            f"userService.appointmentEncryption.existingSecret.name={name}",
+        )
+        assert result.returncode != 0, name
+        assert "chart-owned" in result.stderr, name
 
 
 if __name__ == "__main__":

@@ -139,6 +139,24 @@ class OffsiteBackupTest(unittest.TestCase):
         self.assertFalse(any((self.now - offsite.run_stamp(r.name)).days > 30
                              for r in (self.local / "mariadb").iterdir()))
 
+    def test_a_new_max_age_expires_runs_already_on_the_box(self):
+        # The migration from the old ladder: expired MariaDB runs uploaded before maxAgeDays
+        # existed must go from the box, not only be skipped at upload.
+        self.config["retention"].update({"daily": 30, "weekly": 12, "localKeepDays": 14})
+        self.config_path.write_text(json.dumps(self.config))
+        for age in (1, 29, 31, 45, 70):
+            self.add_run("mariadb", self.now - timedelta(days=age, hours=1))
+        _, problems = offsite.push(offsite.load_config(self.config_path), self.sftp(), self.now)
+        self.assertEqual(problems, [])
+        ages = lambda: sorted((self.now - offsite.run_stamp(n)).days for n in self.remote("mariadb"))
+        self.assertEqual(ages(), [1, 29, 31, 45, 70])
+
+        self.config["sources"][0]["retention"] = {"daily": 30, "weekly": 0, "maxAgeDays": 30}
+        self.config_path.write_text(json.dumps(self.config))
+        _, problems = offsite.push(offsite.load_config(self.config_path), self.sftp(), self.now)
+        self.assertEqual(problems, [])
+        self.assertEqual(ages(), [1, 29])
+
     def test_the_global_ladder_still_needs_weekly_runs(self):
         self.config["retention"]["weekly"] = 0
         self.config_path.write_text(json.dumps(self.config))
@@ -146,7 +164,8 @@ class OffsiteBackupTest(unittest.TestCase):
             offsite.load_config(self.config_path)
 
     def test_a_boolean_max_age_is_refused(self):
-        self.config["sources"][0]["retention"] = {"maxAgeDays": True}
+        # daily 1 lets True pass the daily bound, so only the boolean rule can refuse it.
+        self.config["sources"][0]["retention"] = {"daily": 1, "maxAgeDays": True}
         self.config_path.write_text(json.dumps(self.config))
         with self.assertRaises(offsite.OffsiteError):
             offsite.load_config(self.config_path)
