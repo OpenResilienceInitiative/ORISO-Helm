@@ -713,6 +713,21 @@ userService:
   # tenant only after the live call test proves that revoking access cuts the call.
   calendarGroups:
     matrixIdentityTenants: ""
+  # UserService#1880, ADR-042 §4: field encryption of appointment times. The master
+  # key lives ONLY in an existing Kubernetes Secret created per environment outside
+  # Helm and Git (runbooks/appointment-encryption-master-key.md); it is never a chart
+  # value. Back it up apart from the database backups: losing it loses every
+  # encrypted appointment. Enable only once that Secret and its backup exist.
+  appointmentEncryption:
+    enabled: false
+    existingSecret:
+      name: ""
+      masterKeyKey: "master-key"
+      masterKeyIdKey: "master-key-id"
+    # Yearly rotation of the per-tenant data keys; on suspicion of a leak set
+    # rotateBefore to the current UTC instant (e.g. 2026-12-07T10:00:00Z).
+    rotationPeriod: "P365D"
+    rotateBefore: ""
   # Provision/rotate this existing Secret outside anonymous requests before enabling
   # the new identity suggestions UI. Without it, suggestions fail closed with 503.
   # The Synapse credential has admin privileges; the lookup code uses only GET.
