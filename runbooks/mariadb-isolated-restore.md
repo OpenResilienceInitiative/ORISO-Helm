@@ -62,8 +62,8 @@ retention job (OpenResilienceInitiative/ORISO-UserService#1880) has deleted sinc
    nothing: past rows from the dump stay readable. Restore only after the dry run has been switched
    off there, or switch it off for this start.
 4. Start UserService. Its start-up run of the appointment retention deletes the rows that are past
-   their period **before** the pod reports ready, so no request sees them. With replicas, scale to
-   one pod first, wait for it to be ready, then scale up.
+   their period **before** the pod reports ready, so no request sees them. Every replica runs it
+   before it reports ready, so no scaling down is needed.
 5. Check the UserService log for one line `Appointment retention (start-up): … per table {…}`.
    It names counts only and must not say `dry run`.
 
