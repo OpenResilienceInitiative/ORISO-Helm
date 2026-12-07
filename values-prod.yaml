@@ -114,3 +114,16 @@ userService:
 # once per installation and never change it. Set matrix.synapseServerName,
 # matrix.matrixServerName, global.matrix.matrixServerName and
 # matrixrtcAuth.membershipReaderUserId (@matrixrtc-auth:<matrix host>).
+
+matrix:
+  # Stale Matrix devices on Prod (ORISO-Helm#628). Synapse deletes devices
+  # unseen for 30 days. Every E2EE key goes to every device of a person, and
+  # devices that are never used again (a browser that never returns; before
+  # the ORISO-Frontend fix, every expired session) slow down calls and load
+  # Synapse. An ORISO Web device unseen for this long cannot be used again
+  # anyway (Keycloak sessions last at most 10 h). The cost: another Matrix
+  # client or service account idle for 30 days is signed out and loses its
+  # local keys. Parked (dehydrated) devices have no last_seen and are kept.
+  # Run the read-only count first (scripts/cleanup-stale-matrix-devices.py,
+  # dry-run is the default).
+  deleteStaleDevicesAfter: "30d"
