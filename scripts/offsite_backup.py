@@ -84,10 +84,10 @@ def load_config(path):
     retention.setdefault("weekly", 12)
     retention.setdefault("maxAgeHours", 36)
     retention.setdefault("localKeepDays", 14)
-    validate_retention(retention)
+    validate_retention(retention, min_weekly=1)
     for source in config["sources"]:
         # A source may narrow the ladder, e.g. MariaDB: 30 days and no weekly runs (ADR-042).
-        validate_retention(source_retention(config, source))
+        validate_retention(source_retention(config, source), min_weekly=0)
     return config
 
 
@@ -95,11 +95,14 @@ def source_retention(config, source):
     return {**config["retention"], **source.get("retention", {})}
 
 
-def validate_retention(retention):
-    if min(retention["daily"], retention["maxAgeHours"]) < 1 or retention["weekly"] < 0:
+def validate_retention(retention, min_weekly):
+    if min(retention["daily"], retention["maxAgeHours"]) < 1:
         raise OffsiteError("Retention values must be positive")
+    if retention["weekly"] < min_weekly:
+        raise OffsiteError(f"retention.weekly must be at least {min_weekly}")
     max_age = retention.get("maxAgeDays")
-    if max_age is not None and (not isinstance(max_age, int) or max_age < retention["daily"]):
+    if max_age is not None and (
+            isinstance(max_age, bool) or not isinstance(max_age, int) or max_age < retention["daily"]):
         raise OffsiteError("retention.maxAgeDays must be a whole number of at least the daily runs")
 
 
@@ -209,7 +212,7 @@ def upload_run(sftp, base, prefix, run, files):
     sftp.batch([f"rename {partial} {final}"])
 
 
-def ladder(runs, retention, now):
+def runs_to_keep(runs, retention, now):
     return select_keep(runs, retention["daily"], retention["weekly"], retention.get("maxAgeDays"), now)
 
 
@@ -218,7 +221,7 @@ def prune_remote(sftp, base, prefix, retention, deletions_left, now=None):
     runs = [(n, w) for n in (names or []) if (w := run_stamp(n, prefix=prefix))]
     if not runs:
         return 0
-    keep = ladder(runs, retention, now)
+    keep = runs_to_keep(runs, retention, now)
     doomed = [n for n, _ in sorted(runs, key=lambda r: r[1]) if n not in keep]
     if len(doomed) > deletions_left:
         raise OffsiteError(f"Refusing to delete {len(doomed)} runs of {prefix} at once")
@@ -251,7 +254,7 @@ def push(config, sftp, now=None):
             local = local_runs(source)
             names = remote | {run.name for run, _ in local}
             candidates = [(n, w) for n in names if (w := run_stamp(n, prefix=prefix))]
-            keep = ladder(candidates, retention, now)
+            keep = runs_to_keep(candidates, retention, now)
             uploaded, rejected = 0, False
             verified_archive_at = None
             for run, files in local:

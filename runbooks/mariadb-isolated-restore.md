@@ -57,13 +57,15 @@ retention job (OpenResilienceInitiative/ORISO-UserService#1880) has deleted sinc
    ([appointment-encryption-master-key.md](appointment-encryption-master-key.md)): same name,
    same `master-key` and `master-key-id` as when the dump was written.
 2. Keep UserService scaled to 0 while the schemas are imported, and keep ingress closed.
-3. Start UserService. Its start-up run of the appointment retention deletes the rows that are past
+3. Check `userService.appointmentRetention.dryRun` for the environment. While it is `true` (the
+   chart default until the Dev dry run is accepted), the start-up run only counts and deletes
+   nothing: past rows from the dump stay readable. Restore only after the dry run has been switched
+   off there, or switch it off for this start.
+4. Start UserService. Its start-up run of the appointment retention deletes the rows that are past
    their period **before** the pod reports ready, so no request sees them. With replicas, scale to
    one pod first, wait for it to be ready, then scale up.
-4. Check the UserService log for one line `Appointment retention (start-up): … per table {…}`.
-   It names counts only. If it says `dry run`, the environment still runs the retention in dry-run
-   mode (`userService.appointmentRetention.dryRun`); the rows are then deleted only once that is
-   switched off.
+5. Check the UserService log for one line `Appointment retention (start-up): … per table {…}`.
+   It names counts only and must not say `dry run`.
 
 ## Record acceptance
 

@@ -398,20 +398,24 @@ spec:
             - name: APPOINTMENT_RETENTION_DRY_RUN
               value: {{ dig "appointmentRetention" "dryRun" true .Values.userService | toString | quote }}
             {{- $appointmentEncryption := .Values.userService.appointmentEncryption | default dict }}
-            {{- if $appointmentEncryption.enabled }}
-            {{- $appointmentKeySecret := required "userService.appointmentEncryption.existingSecret.name must name the per-environment master key Secret (runbooks/appointment-encryption-master-key.md)" $appointmentEncryption.existingSecret.name }}
+            {{- $appointmentKeyRef := $appointmentEncryption.existingSecret | default dict }}
+            {{- if eq (toString $appointmentEncryption.enabled) "true" }}
+            {{- $appointmentKeySecret := required "userService.appointmentEncryption.existingSecret.name must name the per-environment master key Secret (runbooks/appointment-encryption-master-key.md)" $appointmentKeyRef.name }}
+            {{- if has $appointmentKeySecret (list "userservice-secret" "keycloak-backend-client-secrets") }}
+            {{- fail (printf "userService.appointmentEncryption.existingSecret.name %q is chart-owned; create a dedicated Secret outside Helm (runbooks/appointment-encryption-master-key.md)" $appointmentKeySecret) }}
+            {{- end }}
             - name: APPOINTMENT_ENCRYPTION_ENABLED
               value: "true"
             - name: APPOINTMENT_ENCRYPTION_MASTER_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ $appointmentKeySecret | quote }}
-                  key: {{ $appointmentEncryption.existingSecret.masterKeyKey | default "master-key" | quote }}
+                  key: {{ $appointmentKeyRef.masterKeyKey | default "master-key" | quote }}
             - name: APPOINTMENT_ENCRYPTION_MASTER_KEY_ID
               valueFrom:
                 secretKeyRef:
                   name: {{ $appointmentKeySecret | quote }}
-                  key: {{ $appointmentEncryption.existingSecret.masterKeyIdKey | default "master-key-id" | quote }}
+                  key: {{ $appointmentKeyRef.masterKeyIdKey | default "master-key-id" | quote }}
             - name: APPOINTMENT_ENCRYPTION_ROTATION_PERIOD
               value: {{ $appointmentEncryption.rotationPeriod | default "P365D" | quote }}
             - name: APPOINTMENT_ENCRYPTION_ROTATE_BEFORE

@@ -139,6 +139,18 @@ class OffsiteBackupTest(unittest.TestCase):
         self.assertFalse(any((self.now - offsite.run_stamp(r.name)).days > 30
                              for r in (self.local / "mariadb").iterdir()))
 
+    def test_the_global_ladder_still_needs_weekly_runs(self):
+        self.config["retention"]["weekly"] = 0
+        self.config_path.write_text(json.dumps(self.config))
+        with self.assertRaises(offsite.OffsiteError):
+            offsite.load_config(self.config_path)
+
+    def test_a_boolean_max_age_is_refused(self):
+        self.config["sources"][0]["retention"] = {"maxAgeDays": True}
+        self.config_path.write_text(json.dumps(self.config))
+        with self.assertRaises(offsite.OffsiteError):
+            offsite.load_config(self.config_path)
+
     def test_a_max_age_below_the_daily_runs_is_refused(self):
         self.config["sources"][0]["retention"] = {"maxAgeDays": 2}
         self.config_path.write_text(json.dumps(self.config))

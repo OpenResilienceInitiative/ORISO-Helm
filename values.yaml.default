@@ -713,16 +713,18 @@ userService:
   # tenant only after the live call test proves that revoking access cuts the call.
   calendarGroups:
     matrixIdentityTenants: ""
-  # UserService#1880, ADR-042 §4: field encryption of appointment times. The master
-  # key lives ONLY in an existing Kubernetes Secret created per environment outside
-  # Helm and Git (runbooks/appointment-encryption-master-key.md); it is never a chart
-  # value. Back it up apart from the database backups: losing it loses every
-  # encrypted appointment. Enable only once that Secret and its backup exist.
   # UserService#1880, ADR-042 §2: deletion of old appointment data. The job ships
   # enabled; dryRun only counts per table. Switch dryRun off per environment after a
   # dry run there showed plausible counts. Periods are UserService defaults (90/30 days).
   appointmentRetention:
     dryRun: true
+  # UserService#1880, ADR-042 §4: field encryption of appointment times. The master
+  # key lives ONLY in an existing Kubernetes Secret created per environment outside
+  # Helm and Git (runbooks/appointment-encryption-master-key.md); it is never a chart
+  # value. Back it up apart from the database backups: losing it loses every
+  # encrypted appointment. A one-way rollout gate, not a test toggle: enable it once
+  # that Secret and its backup exist, and never switch it off again (UserService
+  # refuses to read sealed rows without the key).
   appointmentEncryption:
     enabled: false
     existingSecret:

@@ -87,8 +87,46 @@ def test_on_reads_the_key_from_the_existing_secret_only() -> None:
     assert not any("APPOINTMENT" in key for key in chart_secret.get("data", {}))
 
 
+def test_a_string_false_keeps_it_off() -> None:
+    # --set-string and quoted overlays give "false"; it must not count as on.
+    env = userservice_env(documents(render("userService.appointmentEncryption.enabled=false")))
+    assert env["APPOINTMENT_ENCRYPTION_ENABLED"]["value"] == "false"
+    assert "APPOINTMENT_ENCRYPTION_MASTER_KEY" not in env
+
+
+def test_on_without_an_existing_secret_map_fails_with_the_clear_message() -> None:
+    result = subprocess.run(
+        [
+            "helm", "template", "appointment-encryption-test", CHART_DIR,
+            "-f", os.path.join(CHART_DIR, "values.yaml.default"),
+            "-f", os.path.join(CHART_DIR, "tests/fixtures/values-render-domain.yaml"),
+            "-f", os.path.join(CHART_DIR, "secrets.yaml.default"),
+            "-f", os.path.join(CHART_DIR, "tests/fixtures/render-required-secrets.yaml"),
+            "--set-string", "userService.smtpUser=smtp-canary-user",
+            "--set-string", "userService.smtpPassword=smtp-canary-password",
+            "--set-json", 'userService.appointmentEncryption={"enabled":true}',
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode != 0
+    assert "existingSecret.name" in result.stderr
+    assert "nil pointer" not in result.stderr
+
+
+def test_the_chart_owned_secret_is_refused() -> None:
+    result = render(
+        "userService.appointmentEncryption.enabled=true",
+        "userService.appointmentEncryption.existingSecret.name=userservice-secret",
+    )
+    assert result.returncode != 0
+    assert "chart-owned" in result.stderr
+
+
 if __name__ == "__main__":
     test_off_by_default()
     test_on_without_secret_fails()
     test_on_reads_the_key_from_the_existing_secret_only()
+    test_a_string_false_keeps_it_off()
+    test_on_without_an_existing_secret_map_fails_with_the_clear_message()
+    test_the_chart_owned_secret_is_refused()
     print("PASS: appointment master key only from an existing Secret, off by default")

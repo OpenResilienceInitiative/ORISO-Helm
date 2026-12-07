@@ -15,7 +15,13 @@ backups.
   a key from one environment to another.
 - Never put the key into Git, a values file, `secrets.yaml`, a ticket, Slack or a
   log. The chart only references the Secret by name.
-- Only the UserService pod reads the Secret.
+- Only the UserService pod mounts the Secret. The chart does not restrict who else
+  can read Secrets in the namespace: check that only cluster operators have `get`
+  on Secrets there (`kubectl auth can-i get secret/userservice-appointment-key
+  -n "$NAMESPACE" --as=<user>`), and do not grant it to support or CI accounts.
+- Secrets must be encrypted at rest in the cluster's datastore (ADR-042 §4). On
+  k3s check `k3s secrets-encrypt status` on a server node: `Encryption Status:
+  Enabled`. If it is not, enable it before creating the key.
 - Back the key up **separately** from the MariaDB backups (different storage,
   different access). A restore needs both: the database dump and this key.
 
