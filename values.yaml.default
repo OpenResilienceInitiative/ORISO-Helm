@@ -731,6 +731,9 @@ userService:
       name: ""
       masterKeyKey: "master-key"
       masterKeyIdKey: "master-key-id"
+      # Optional keys in the same Secret, set only while changing the master key.
+      previousMasterKeyKey: "previous-master-key"
+      previousMasterKeyIdKey: "previous-master-key-id"
     # Yearly rotation of the per-tenant data keys; on suspicion of a leak set
     # rotateBefore to the current UTC instant (e.g. 2026-12-07T10:00:00Z).
     rotationPeriod: "P365D"

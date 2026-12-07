@@ -88,5 +88,18 @@ the id above.
 - **On suspicion of a leak** set `userService.appointmentEncryption.rotateBefore`
   to the current UTC instant (e.g. `2026-12-07T10:00:00Z`) and roll out: the next
   daily run (04:00) gives every tenant a new data key. Remove the value once done.
-- Rotating the master key itself (new id, re-wrapping the data keys) is not
-  automated yet; it needs a planned change with Operations.
+- **Changing the master key** (new key and a new id), e.g. on suspicion that the
+  master key itself leaked:
+  1. Back up the new key apart from the database, as for the first key.
+  2. In the same Secret set `previous-master-key` / `previous-master-key-id` to the
+     current values, and `master-key` / `master-key-id` to the new ones. Roll out
+     UserService. It refuses to start if a stored data key belongs to neither id.
+  3. The next daily run (04:00) re-wraps every data key under the new master key.
+     The log line is `Appointment data keys re-wrapped under the current master key: <n>`.
+     The data keys themselves do not change, so no appointment is re-encrypted.
+  4. Check: `SELECT master_key_id, COUNT(*) FROM appointment_data_key GROUP BY master_key_id`
+     shows only the new id.
+  5. Remove the two `previous-*` keys from the Secret and roll out again. Old backups
+     still need the old master key; keep its backup as long as those database backups.
+  If the old master key may have leaked together with a database copy, also set
+  `rotateBefore` (above) so the data keys themselves are replaced.

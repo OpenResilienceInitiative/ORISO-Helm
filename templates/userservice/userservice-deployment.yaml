@@ -416,6 +416,19 @@ spec:
                 secretKeyRef:
                   name: {{ $appointmentKeySecret | quote }}
                   key: {{ $appointmentKeyRef.masterKeyIdKey | default "master-key-id" | quote }}
+            # Only during a master key change (runbook "Rotation"): absent keys leave it unset.
+            - name: APPOINTMENT_ENCRYPTION_PREVIOUS_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $appointmentKeySecret | quote }}
+                  key: {{ $appointmentKeyRef.previousMasterKeyKey | default "previous-master-key" | quote }}
+                  optional: true
+            - name: APPOINTMENT_ENCRYPTION_PREVIOUS_MASTER_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $appointmentKeySecret | quote }}
+                  key: {{ $appointmentKeyRef.previousMasterKeyIdKey | default "previous-master-key-id" | quote }}
+                  optional: true
             - name: APPOINTMENT_ENCRYPTION_ROTATION_PERIOD
               value: {{ $appointmentEncryption.rotationPeriod | default "P365D" | quote }}
             - name: APPOINTMENT_ENCRYPTION_ROTATE_BEFORE

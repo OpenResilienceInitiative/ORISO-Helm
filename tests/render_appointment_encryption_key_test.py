@@ -87,6 +87,28 @@ def test_on_reads_the_key_from_the_existing_secret_only() -> None:
     assert not any("APPOINTMENT" in key for key in chart_secret.get("data", {}))
 
 
+def test_the_previous_master_key_is_an_optional_ref_into_the_same_secret() -> None:
+    # A master key change: the old key stays readable until UserService has re-wrapped.
+    env = userservice_env(
+        documents(
+            render(
+                "userService.appointmentEncryption.enabled=true",
+                "userService.appointmentEncryption.existingSecret.name=userservice-appointment-key",
+            )
+        )
+    )
+    for name, key in (
+        ("APPOINTMENT_ENCRYPTION_PREVIOUS_MASTER_KEY", "previous-master-key"),
+        ("APPOINTMENT_ENCRYPTION_PREVIOUS_MASTER_KEY_ID", "previous-master-key-id"),
+    ):
+        assert "value" not in env[name]
+        assert env[name]["valueFrom"]["secretKeyRef"] == {
+            "name": "userservice-appointment-key",
+            "key": key,
+            "optional": True,
+        }
+
+
 def test_a_string_false_keeps_it_off() -> None:
     # --set-string and quoted overlays give "false"; it must not count as on.
     env = userservice_env(documents(render("userService.appointmentEncryption.enabled=false")))
@@ -126,6 +148,7 @@ if __name__ == "__main__":
     test_off_by_default()
     test_on_without_secret_fails()
     test_on_reads_the_key_from_the_existing_secret_only()
+    test_the_previous_master_key_is_an_optional_ref_into_the_same_secret()
     test_a_string_false_keeps_it_off()
     test_on_without_an_existing_secret_map_fails_with_the_clear_message()
     test_the_chart_owned_secret_is_refused()
