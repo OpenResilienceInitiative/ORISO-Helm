@@ -718,6 +718,11 @@ userService:
   # Helm and Git (runbooks/appointment-encryption-master-key.md); it is never a chart
   # value. Back it up apart from the database backups: losing it loses every
   # encrypted appointment. Enable only once that Secret and its backup exist.
+  # UserService#1880, ADR-042 §2: deletion of old appointment data. The job ships
+  # enabled; dryRun only counts per table. Switch dryRun off per environment after a
+  # dry run there showed plausible counts. Periods are UserService defaults (90/30 days).
+  appointmentRetention:
+    dryRun: true
   appointmentEncryption:
     enabled: false
     existingSecret:

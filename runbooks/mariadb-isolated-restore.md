@@ -47,6 +47,24 @@ done
 
 The first loop checks the complete ciphertext and the gzip stream for every schema before the second loop can change the instance. Discard the disposable instance after an import failure and start the next attempt with an empty one.
 
+## Restore into a live environment: appointment data (ADR-042)
+
+This applies when a dump is restored into an environment that UserService serves again, not to
+the isolated verification above. A backup can still hold appointment rows that the UserService
+retention job (OpenResilienceInitiative/ORISO-UserService#1880) has deleted since.
+
+1. Restore the appointment encryption master key Secret first
+   ([appointment-encryption-master-key.md](appointment-encryption-master-key.md)): same name,
+   same `master-key` and `master-key-id` as when the dump was written.
+2. Keep UserService scaled to 0 while the schemas are imported, and keep ingress closed.
+3. Start UserService. Its start-up run of the appointment retention deletes the rows that are past
+   their period **before** the pod reports ready, so no request sees them. With replicas, scale to
+   one pod first, wait for it to be ready, then scale up.
+4. Check the UserService log for one line `Appointment retention (start-up): … per table {…}`.
+   It names counts only. If it says `dry run`, the environment still runs the retention in dry-run
+   mode (`userService.appointmentRetention.dryRun`); the rows are then deleted only once that is
+   switched off.
+
 ## Record acceptance
 
 - Record the backup run, writer receipt SHA-256, ciphertext checksums, MariaDB version, start and finish times, and expected and restored schema inventories.

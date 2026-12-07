@@ -395,6 +395,8 @@ spec:
                 secretKeyRef:
                   key: MATRIXRTC_CALL_POLICY_HMAC_SECRET
                   name: userservice-secret
+            - name: APPOINTMENT_RETENTION_DRY_RUN
+              value: {{ dig "appointmentRetention" "dryRun" true .Values.userService | toString | quote }}
             {{- $appointmentEncryption := .Values.userService.appointmentEncryption | default dict }}
             {{- if $appointmentEncryption.enabled }}
             {{- $appointmentKeySecret := required "userService.appointmentEncryption.existingSecret.name must name the per-environment master key Secret (runbooks/appointment-encryption-master-key.md)" $appointmentEncryption.existingSecret.name }}
