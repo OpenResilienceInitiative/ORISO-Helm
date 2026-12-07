@@ -84,6 +84,7 @@ tenantService:
   springProfilesActive: "prod"
   liquibaseContexts: "prod"
 consultingTypeService:
+  springProfilesActive: "prod"
   liquibaseContexts: "prod"
 userService:
   springProfilesActive: "prod"
