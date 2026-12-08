@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Helm#627: opt-in ICE and pprof settings for the host-network LiveKit SFU.
+
+Defaults keep the rendered LiveKit config unchanged. livekit.rtc.udpPort and
+livekit.rtc.interfaces map to LiveKit's rtc.udp_port and
+rtc.interfaces.includes; livekit.debugHandlerPort maps to debug_handler.port.
+They are refused with matrixrtcLifecycle, which uses its own config Secret.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import unittest
+
+import yaml
+
+CHART_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def helm(*extra: str) -> subprocess.CompletedProcess:
+    command = [
+        "helm", "template", "livekit-rtc-test", CHART_DIR,
+        "-f", os.path.join(CHART_DIR, "values.yaml.default"),
+        "-f", os.path.join(CHART_DIR, "secrets.yaml.default"),
+        "-f", os.path.join(CHART_DIR, "tests/fixtures/values-render-domain.yaml"),
+        "-f", os.path.join(CHART_DIR, "tests/fixtures/render-required-secrets.yaml"),
+        "--set-string", "global.secrets.redisdefaultPass=test-redis-password",
+        "--set-string", "userService.smtpUser=smtp-canary-user",
+        "--set-string", "userService.smtpPassword=smtp-canary-password",
+        *extra,
+    ]
+    return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
+def render(*extra: str) -> list[dict]:
+    result = helm(*extra)
+    assert result.returncode == 0, result.stderr
+    return [doc for doc in yaml.safe_load_all(result.stdout) if isinstance(doc, dict)]
+
+
+def livekit_config(documents: list[dict]) -> dict:
+    secret = next(
+        doc for doc in documents
+        if doc["kind"] == "Secret" and doc["metadata"].get("labels", {}).get("app.kubernetes.io/name") == "livekit"
+    )
+    return yaml.safe_load(secret["stringData"]["config.yaml"])
+
+
+def livekit_image(documents: list[dict]) -> str:
+    deployment = next(d for d in documents if d["kind"] == "Deployment" and d["metadata"]["name"] == "livekit")
+    return deployment["spec"]["template"]["spec"]["containers"][0]["image"]
+
+
+ALL_SET = (
+    "--set", "livekit.rtc.udpPort=7882",
+    "--set", "livekit.rtc.interfaces={eth0}",
+    "--set", "livekit.debugHandlerPort=6060",
+)
+
+
+class LivekitRtcRenderTest(unittest.TestCase):
+    def test_defaults_keep_the_config_unchanged(self):
+        config = livekit_config(render())
+        self.assertEqual(config["rtc"], {"use_external_ip": True})
+        self.assertNotIn("debug_handler", config)
+
+    def test_options_render_livekit_keys(self):
+        config = livekit_config(render(*ALL_SET))
+        self.assertEqual(config["rtc"], {
+            "use_external_ip": True,
+            "udp_port": 7882,
+            "interfaces": {"includes": ["eth0"]},
+        })
+        self.assertEqual(config["debug_handler"], {"port": 6060})
+
+    def test_each_option_renders_alone(self):
+        self.assertEqual(livekit_config(render("--set", "livekit.rtc.udpPort=7882"))["rtc"],
+                         {"use_external_ip": True, "udp_port": 7882})
+        self.assertEqual(livekit_config(render("--set", "livekit.rtc.interfaces={eth0,enp7s0}"))["rtc"],
+                         {"use_external_ip": True, "interfaces": {"includes": ["eth0", "enp7s0"]}})
+        config = livekit_config(render("--set", "livekit.debugHandlerPort=6060"))
+        self.assertEqual(config["rtc"], {"use_external_ip": True})
+        self.assertEqual(config["debug_handler"], {"port": 6060})
+
+    def test_invalid_values_fail(self):
+        cases = {
+            ("--set", "livekit.rtc.udpPort=abc"): "livekit.rtc.udpPort must be an integer",
+            ("--set", "livekit.rtc.udpPort=70000"): "between 0 and 65535",
+            ("--set", "livekit.debugHandlerPort=-1"): "livekit.debugHandlerPort must be an integer",
+            ("--set", "livekit.debugHandlerPort=7880"): "must not reuse the LiveKit API",
+            ("--set", "livekit.debugHandlerPort=7881"): "must not reuse the LiveKit API",
+            ("--set", "livekit.rtc.interfaces={eth0;x}"): "is not a valid interface name",
+            ("--set-string", "livekit.rtc.interfaces=eth0"): "must be a list of interface names",
+            ("--set", "livekit.turn.enabled=true", "--set", "livekit.turn.domain=turn.example.org",
+             "--set", "livekit.turn.tlsPort=0", "--set", "livekit.turn.udpPort=7882",
+             "--set", "livekit.rtc.udpPort=7882"): "must differ from livekit.turn.udpPort",
+        }
+        for args, message in cases.items():
+            with self.subTest(args=args):
+                result = helm(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
+    def test_refused_with_media_lifecycle(self):
+        lifecycle = (
+            "--set", "matrixrtcLifecycle.enabled=true",
+            "--set", "matrixrtcLifecycle.existingSecret.name=test-media-lifecycle",
+            "--set", "matrixrtcLifecycle.livekit.existingConfigSecret.name=test-livekit-lifecycle",
+            "--set", "matrixrtcLifecycle.livekit.nodeIp=203.0.113.10",
+            "--set", "matrixrtcLifecycle.livekit.nodeHostname=sfu-node-1",
+            "--set", "matrixrtcLifecycle.tokenRevision=initial",
+        )
+        for option in (ALL_SET[0:2], ALL_SET[2:4], ALL_SET[4:6]):
+            with self.subTest(option=option):
+                result = helm(*lifecycle, *option)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("apply only without matrixrtcLifecycle", result.stderr)
+        self.assertEqual(helm(*lifecycle).returncode, 0, "lifecycle alone must still render")
+
+    def test_dev_overlay_enables_the_settings(self):
+        config = livekit_config(render("-f", os.path.join(CHART_DIR, "values-dev.yaml")))
+        self.assertEqual(config["rtc"], {
+            "use_external_ip": True,
+            "udp_port": 7882,
+            "interfaces": {"includes": ["eth0"]},
+        })
+        self.assertEqual(config["debug_handler"], {"port": 6060})
+
+    def test_default_image_is_1_13_11(self):
+        self.assertEqual(livekit_image(render()), "docker.io/livekit/livekit-server:v1.13.11")
+
+
+if __name__ == "__main__":
+    unittest.main()

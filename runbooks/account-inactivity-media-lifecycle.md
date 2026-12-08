@@ -156,7 +156,12 @@ codes, never original URIs, headers, request bodies, or SDK exception payloads.
 Any additional external proxy must also suppress token-bearing URLs; verify this
 in deployment acceptance, including controller error logs.
 
-The configured `docker.io/livekit/livekit-server:v1.13.5` image was checked locally
+The default image is `docker.io/livekit/livekit-server:v1.13.11` since Helm#627
+(index `sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20`).
+On 2026-12-06 it was started locally with all rendered lifecycle CLI flags; it
+accepted them and reported ICE/TCP 7881 and ICE/UDP 7882, as v1.13.5 did.
+
+The previously configured `docker.io/livekit/livekit-server:v1.13.5` image was checked locally
 with `help-verbose` and `ports` on 2026-09-16. The pulled manifest digest was
 `sha256:3497163e15c48fef6e7830c78716f9e9d5edc28abf7aa90b61c86e93bbc306b1`.
 All rendered network and logging CLI flags were accepted; `ports` reported HTTP
