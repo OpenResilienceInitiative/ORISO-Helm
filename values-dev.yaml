@@ -283,7 +283,7 @@ storybook:
     limits: { cpu: 500m, memory: 128Mi }
   enabled: true
   image: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
-  adminImage: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
+  adminImage: "ghcr.io/openresilienceinitiative/oriso-admin-storybook:dev"
   imagePullSecrets:
     - name: registry-secret
   ingress:
