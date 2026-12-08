@@ -300,6 +300,97 @@ class NativeScenarioCReconcileTest(unittest.TestCase):
         )
         self.assertEqual(registration, self.admin("GET", "")["registrationAllowed"])
 
+    def test_reconciled_actor_policies_keep_group_commit_and_protected_denials(self):
+        # Production actors have no Admin REST audience (test above). Grant it here
+        # so the reconciled permission policies, which the lifecycle and OTP
+        # endpoints evaluate in-process, still get a real 201/204/403 check.
+        self.prepare()
+        for actor in ("account-create", "account-admin", "mail"):
+            client = next(c for c in self.admin("GET", "/clients") if c["clientId"] == "backend-" + actor)
+            shared.grant_admin_api_scope(self.admin, client["id"])
+        human = self.user("existing-consultant", ["/human-roles/consultant"])
+        centre_admin = self.user("existing-centre-admin", ["/human-roles/agency-admin"])
+        protected = self.user(
+            "existing-platform-admin", ["/protected-admins/platform-admins"]
+        )
+        creator, maintainer, mail = (
+            self.actor_token(a) for a in ("account-create", "account-admin", "mail")
+        )
+        self.assertEqual(
+            403,
+            self.native(
+                creator,
+                "POST",
+                "/users",
+                {"username": "without-pending", "enabled": False},
+            )[0],
+        )
+        self.assertEqual(
+            201,
+            self.native(
+                creator,
+                "POST",
+                "/users",
+                {
+                    "username": "owned-pending",
+                    "enabled": False,
+                    "groups": ["/pending-provisioning"],
+                },
+            )[0],
+        )
+        pending = self.admin("GET", "/users?username=owned-pending&exact=true")[0]["id"]
+        self.assertEqual(200, self.native(creator, "GET", "/users/" + pending)[0])
+        self.assertFalse(self.native(creator, "GET", "/users/" + pending)[1]["enabled"])
+        consultant_group = self.admin("GET", "/group-by-path/human-roles/consultant")[
+            "id"
+        ]
+        self.assertEqual(
+            204,
+            self.native(
+                creator, "PUT", "/users/" + pending + "/groups/" + consultant_group
+            )[0],
+        )
+        self.assertEqual(403, self.native(creator, "DELETE", "/users/" + pending)[0])
+        self.assertEqual(200, self.native(maintainer, "GET", "/users/" + human)[0])
+        self.assertEqual(
+            204,
+            self.native(
+                maintainer, "PUT", "/users/" + human, {"firstName": "Maintained"}
+            )[0],
+        )
+        self.assertEqual(
+            "Maintained",
+            self.native(maintainer, "GET", "/users/" + human)[1]["firstName"],
+        )
+        self.assertEqual(
+            403,
+            self.native(creator, "PUT", "/users/" + human, {"firstName": "Forbidden"})[
+                0
+            ],
+        )
+        self.assertEqual(
+            200, self.native(maintainer, "GET", "/users/" + centre_admin)[0]
+        )
+        for token in (creator, maintainer, mail):
+            self.assertEqual(403, self.native(token, "GET", "/users/" + protected)[0])
+            self.assertEqual(
+                403,
+                self.native(
+                    token, "PUT", "/users/" + protected, {"firstName": "Forbidden"}
+                )[0],
+            )
+            self.assertEqual(
+                403, self.native(token, "PUT", "", {"registrationAllowed": True})[0]
+            )
+        self.assertEqual(403, self.native(mail, "GET", "/users/" + human)[0])
+        self.assertEqual(
+            403,
+            self.native(
+                mail, "PUT", "", {"smtpServer": {"host": "mail.example.invalid"}}
+            )[0],
+        )
+        # A grouped MAIL actor has no native SMTP authority. #57 remains open.
+
     def test_unmanaged_existing_actor_is_refused_without_adoption(self):
         self.admin(
             "POST",
