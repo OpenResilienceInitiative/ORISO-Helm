@@ -6,6 +6,10 @@ from render_signoz_dev_observability_test import by_key, render
 GATEWAY = "caritas-signoz-route-gateway"
 PREPARE = "signoz.orisoIngress.prepareRouteGateway=true"
 USE = "signoz.orisoIngress.useRouteGateway=true"
+# values-dev.yaml runs the gateway (#536); the staged states are set explicitly.
+UNPREPARED = "signoz.orisoIngress.prepareRouteGateway=false"
+UNUSED = "signoz.orisoIngress.useRouteGateway=false"
+SNIPPETS = "nginxController.disableSnippetAnnotations=false"
 PREFIX = "nginx.ingress.kubernetes.io/"
 ROUTES = ("caritas-signoz-rum-ingress", "caritas-signoz-e2e-ingress")
 
@@ -20,7 +24,7 @@ def path(ingress):
 
 
 def main():
-    old, prepared, switched = dev(), dev(PREPARE), dev(PREPARE, USE)
+    old, prepared, switched = dev(UNPREPARED, UNUSED, SNIPPETS), dev(PREPARE, UNUSED, SNIPPETS), dev(PREPARE, USE)
     ui = ("Ingress", "caritas-signoz-ingress")
     redirect = ("Ingress", "caritas-signoz-slash-redirect")
     gateway_keys = {(kind, GATEWAY) for kind in ("Deployment", "ConfigMap", "Service", "PodDisruptionBudget")}
@@ -65,7 +69,7 @@ def main():
     assert "http://caritas-signoz-otel-collector:4400/v1/metrics" in isolated
     assert "/v1/traces" not in isolated and "/signoz/" not in isolated
     try:
-        dev(USE)
+        dev(UNPREPARED, USE, SNIPPETS)
     except AssertionError as error:
         assert "useRouteGateway=true requires" in str(error), error
     else:

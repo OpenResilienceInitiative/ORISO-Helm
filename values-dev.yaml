@@ -244,6 +244,9 @@ signoz:
     tolerations: *signozTaint
   orisoIngress:
     devAliasRedirect: true
+    # Snippet-free SigNoz routes through the gateway (Helm #536, live since 8 Dec 2026).
+    prepareRouteGateway: true
+    useRouteGateway: true
   # Replaces the hand-applied, keyed MCP server (#304); callers bring their own key.
   orisoMcpServer:
     enabled: true
@@ -364,6 +367,8 @@ userService:
 # Matrix federation identity (ADR-005 canonical server_name). Fixed across
 # environments; values.yaml.default ships a placeholder ("your-server.local").
 matrix:
+  # Exact /.well-known/matrix/server route to the Synapse discovery listener (Helm #536).
+  routeServerDiscoveryViaSynapse: true
   synapseServerName: "matrix.oriso.org"
   matrixServerName: "matrix.oriso.org"
   # Synapse CPU on Dev (2026-11-21). At the shipped 500m limit Synapse was CFS
@@ -507,6 +512,10 @@ online-counseling-redis:
     limits: { cpu: 100m, memory: 64Mi }
 
 nginxController:
+  # Dev's controller rejects snippet annotations since 8 Dec 2026 (Helm #536),
+  # so every route must render without them.
+  useStandardRoutePolicies: true
+  disableSnippetAnnotations: true
   resources:
     requests: { cpu: 100m, memory: 160Mi }
     limits: { cpu: "1", memory: 512Mi }

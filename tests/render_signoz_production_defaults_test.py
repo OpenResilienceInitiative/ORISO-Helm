@@ -16,6 +16,7 @@ from render_required_public_urls_test import (
     helm_template,
     rendered,
 )
+from render_signoz_dev_observability_test import SNIPPET_ROUTES
 from render_signoz_k8s_infra_test import env_by_name, find
 
 RELEASE = "required-public-urls"
@@ -35,6 +36,10 @@ def render_process(overlay=PROD_OVERLAY, *settings, inherited_values=None):
     overlays = ("values-dev.yaml", overlay) if overlay == "values-pre-dev.yaml" else (overlay,)
     values = [argument for name in overlays for argument in ("-f", str(Path(CHART_DIR, name)))]
     inherited = ("-f", inherited_values) if inherited_values else ()
+    # values-dev.yaml routes SigNoz through the gateway (#536); these exposure
+    # contracts match the collector backends of the default snippet routes.
+    if "values-dev.yaml" in overlays:
+        settings = (*SNIPPET_ROUTES, *settings)
     return helm_template(
         *inherited,
         *values,

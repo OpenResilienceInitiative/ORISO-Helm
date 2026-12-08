@@ -20,7 +20,11 @@ FLAGS = [
 # MariaDB's values come from Helm#691.
 SKIPPED = {"mariadb"}
 # No CPU limit by choice: pinned in render_signoz_dev_observability_test.py (#474).
-ALLOWED = {"clickhouse/clickhouse limits.cpu"}
+ALLOWED = {
+    "clickhouse/clickhouse limits.cpu",
+    # The SigNoz route gateway template fixes its resources (10m/32Mi, 128Mi memory limit); Dev measured 1m CPU (#536).
+    "declared-signoz-route-gateway/nginx limits.cpu",
+}
 
 
 def containers():
