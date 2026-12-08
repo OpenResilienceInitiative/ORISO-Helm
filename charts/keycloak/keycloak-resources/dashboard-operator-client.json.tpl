@@ -14,7 +14,7 @@
     "pkce.code.challenge.method": "S256",
     "post.logout.redirect.uris": "{{ include "oriso.publicOrigin" . }}/health/"
   },
-  "defaultClientScopes": [],
+  "defaultClientScopes": ["basic"],
   "optionalClientScopes": [],
   "protocolMappers": [
     {
