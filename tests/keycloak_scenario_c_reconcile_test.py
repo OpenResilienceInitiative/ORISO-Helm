@@ -261,90 +261,44 @@ class NativeScenarioCReconcileTest(unittest.TestCase):
             5, len({self.admin("GET", "/users/" + uid)["id"] for uid in account_ids})
         )
 
-    def test_real_actor_tokens_keep_group_commit_and_protected_denials(self):
+    def test_real_actor_tokens_have_no_native_admin_rest_access(self):
+        # Keycloak 26.8.2 checks the Admin REST audience. Task actors never get
+        # kc-admin-api: their lifecycle/OTP endpoints require an exact audience
+        # set (Helm#613), so every native call is refused before any permission
+        # check. Native FGAP semantics: keycloak_native_admin_permissions_test.
         self.prepare()
         human = self.user("existing-consultant", ["/human-roles/consultant"])
-        centre_admin = self.user("existing-centre-admin", ["/human-roles/agency-admin"])
         protected = self.user(
             "existing-platform-admin", ["/protected-admins/platform-admins"]
         )
-        creator, maintainer, mail = (
-            self.actor_token(a) for a in ("account-create", "account-admin", "mail")
-        )
-        self.assertEqual(
-            403,
-            self.native(
-                creator,
-                "POST",
-                "/users",
-                {"username": "without-pending", "enabled": False},
-            )[0],
-        )
-        self.assertEqual(
-            201,
-            self.native(
-                creator,
-                "POST",
-                "/users",
-                {
-                    "username": "owned-pending",
-                    "enabled": False,
-                    "groups": ["/pending-provisioning"],
-                },
-            )[0],
-        )
-        pending = self.admin("GET", "/users?username=owned-pending&exact=true")[0]["id"]
-        self.assertEqual(200, self.native(creator, "GET", "/users/" + pending)[0])
-        self.assertFalse(self.native(creator, "GET", "/users/" + pending)[1]["enabled"])
-        consultant_group = self.admin("GET", "/group-by-path/human-roles/consultant")[
-            "id"
-        ]
-        self.assertEqual(
-            204,
-            self.native(
-                creator, "PUT", "/users/" + pending + "/groups/" + consultant_group
-            )[0],
-        )
-        self.assertEqual(403, self.native(creator, "DELETE", "/users/" + pending)[0])
-        self.assertEqual(200, self.native(maintainer, "GET", "/users/" + human)[0])
-        self.assertEqual(
-            204,
-            self.native(
-                maintainer, "PUT", "/users/" + human, {"firstName": "Maintained"}
-            )[0],
-        )
-        self.assertEqual(
-            "Maintained",
-            self.native(maintainer, "GET", "/users/" + human)[1]["firstName"],
-        )
-        self.assertEqual(
-            403,
-            self.native(creator, "PUT", "/users/" + human, {"firstName": "Forbidden"})[
-                0
-            ],
-        )
-        self.assertEqual(
-            200, self.native(maintainer, "GET", "/users/" + centre_admin)[0]
-        )
-        for token in (creator, maintainer, mail):
-            self.assertEqual(403, self.native(token, "GET", "/users/" + protected)[0])
+        registration = self.admin("GET", "")["registrationAllowed"]
+        for actor in ("account-create", "account-admin", "mail"):
+            token = self.actor_token(actor)
+            for method, path, body in (
+                (
+                    "POST",
+                    "/users",
+                    {
+                        "username": "native-" + actor,
+                        "enabled": False,
+                        "groups": ["/pending-provisioning"],
+                    },
+                ),
+                ("GET", "/users/" + human, None),
+                ("PUT", "/users/" + human, {"firstName": "Forbidden"}),
+                ("GET", "/users/" + protected, None),
+                ("PUT", "", {"registrationAllowed": True}),
+                ("PUT", "", {"smtpServer": {"host": "mail.example.invalid"}}),
+            ):
+                with self.subTest(actor=actor, method=method, path=path):
+                    self.assertEqual(401, self.native(token, method, path, body)[0])
             self.assertEqual(
-                403,
-                self.native(
-                    token, "PUT", "/users/" + protected, {"firstName": "Forbidden"}
-                )[0],
+                [], self.admin("GET", "/users?username=native-" + actor + "&exact=true")
             )
-            self.assertEqual(
-                403, self.native(token, "PUT", "", {"registrationAllowed": True})[0]
-            )
-        self.assertEqual(403, self.native(mail, "GET", "/users/" + human)[0])
-        self.assertEqual(
-            403,
-            self.native(
-                mail, "PUT", "", {"smtpServer": {"host": "mail.example.invalid"}}
-            )[0],
+        self.assertNotEqual(
+            "Forbidden", self.admin("GET", "/users/" + human).get("firstName")
         )
-        # A grouped MAIL actor has no native SMTP authority. #57 remains open.
+        self.assertEqual(registration, self.admin("GET", "")["registrationAllowed"])
 
     def test_unmanaged_existing_actor_is_refused_without_adoption(self):
         self.admin(
