@@ -45,6 +45,10 @@ signozCollector:
   enabled: false
 
 signoz:
+  # Argo CD renders without cluster access, so a generated key would change on
+  # every sync. Provide the oriso-signoz-session Secret before enabling SigNoz.
+  orisoSessionSecret:
+    create: false
   telemetryStoreMigrator:
     # This overlay is applied by Argo CD. SigNoz itself remains opt-in.
     argocdSyncHook: true
@@ -80,6 +84,7 @@ tenantService:
   springProfilesActive: "prod"
   liquibaseContexts: "prod"
 consultingTypeService:
+  springProfilesActive: "prod"
   liquibaseContexts: "prod"
 userService:
   springProfilesActive: "prod"

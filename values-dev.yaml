@@ -179,6 +179,14 @@ signoz:
         <clickhouse>
           <trace_log remove="1"/>
         </clickhouse>
+      # Measured on Dev, 2026-11-26: system.zookeeper_log held 3.8 GB within its
+      # 3-day TTL (32 M rows a day) and pushed the system logs past the 10 GiB
+      # budget (#519). No query in the retained system.query_log window reads it.
+      # The bundled operator config turns it on; ClickHouse's own default is off.
+      config.d/99-oriso-disable-zookeeper-log.xml: |
+        <clickhouse>
+          <zookeeper_log remove="1"/>
+        </clickhouse>
     nodeSelector: *signozNode
     tolerations: *signozTaint
   telemetryStoreMigrator:
@@ -246,6 +254,7 @@ tenantService:
     from: "2026-11-07T00:00:00"
     to: "2026-11-07T23:59:59"
 consultingTypeService:
+  springProfilesActive: "dev"
   liquibaseContexts: "seed"
   # Frontend#1979 (OBP 2.1 #101): e-mail notification settings are QA'd on Dev.
   # values-pre-dev.yaml clears it again; prod keeps the value stored in MongoDB.
@@ -374,3 +383,14 @@ mediaScanner:
     - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     - "audio/webm"
     - "video/webm"
+
+livekit:
+  # Helm#627: advertise only the public interface and use one UDP port. eth0 is
+  # the public, default-route interface on every Dev node (checked 2026-12-06).
+  # Roll out only after the Hetzner firewall allows inbound UDP 7882 to the workers.
+  rtc:
+    udpPort: 7882
+    interfaces: [eth0]
+  # Helm#627 CPU profile only. The node firewall drops TCP 6060 from outside
+  # (checked 2026-12-06); set back to 0 once the profile is captured.
+  debugHandlerPort: 6060
