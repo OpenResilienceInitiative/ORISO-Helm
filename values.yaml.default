@@ -788,6 +788,11 @@ userService:
     readDays: 90
     absoluteDays: 365
 
+  # UserService#1115: finished case handover records are deleted this many days after creation;
+  # records that still drive a workflow stay. 0 or less switches the job off. Ships OFF (0) until
+  # the data protection officer approves the period; the DSFA proposal is 365 (12 months).
+  caseHandoverRetentionDays: 0
+
   # 2FA / OTP login posture — enabled by default.
   otpAllowedForUsers: "true"
   otpAllowedForConsultants: "true"

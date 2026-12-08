@@ -698,6 +698,11 @@ spec:
                 configMapKeyRef:
                   key: EVENT_NOTIFICATION_RETENTION_ABSOLUTE_DAYS
                   name: userservice-configmap-env
+            - name: CASE_HANDOVER_RETENTION_DAYS
+              valueFrom:
+                configMapKeyRef:
+                  key: CASE_HANDOVER_RETENTION_DAYS
+                  name: userservice-configmap-env
             - name: GROUP_APPOINTMENT_MAIL_ENABLED
               valueFrom:
                 configMapKeyRef:
