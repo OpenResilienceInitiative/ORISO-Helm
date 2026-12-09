@@ -12,8 +12,8 @@ import re
 
 from render_signoz_dev_observability_test import by_key, render
 
-PREFIX = "nginx.ingress.kubernetes.io/"
-NAME = ("Ingress", "tenantservice-id-ingress")
+ANNOTATION_PREFIX = "nginx.ingress.kubernetes.io/"
+INGRESS_KEY = ("Ingress", "tenantservice-id-ingress")
 
 # Public path -> path TenantService must receive.
 ROUTED = {
@@ -22,16 +22,20 @@ ROUTED = {
     "/service/tenant/42/smtp-test-deliveries": "/tenant/42/smtp-test-deliveries",
     "/service/tenant/42/smtp-test-deliveries/": "/tenant/42/smtp-test-deliveries",
 }
-# Never routed here: cluster-internal sub-routes, unknown sub-routes, and the
-# paths other TenantService ingresses own.
+# Never routed here: unknown sub-routes, and the paths other TenantService
+# ingresses own.
 NOT_ROUTED = (
-    "/service/tenant/40/internal/system-email-deliveries",
-    "/service/tenant/40/deletion",
     "/service/tenant/2/anything",
     "/service/tenant/2/smtp-test-deliveriesX",
     "/service/tenant/2abc",
     "/service/tenant/public/online-beratung",
     "/service/tenant/access",
+)
+# Cluster-internal TenantService routes (UserService calls them on
+# http://tenantservice:8081). No ingress on the host may reach them.
+CLUSTER_INTERNAL = (
+    "/service/tenant/40/internal/system-email-deliveries",
+    "/service/tenant/40/deletion",
 )
 
 
@@ -45,10 +49,11 @@ def nginx_rewrite(path_regex: str, target: str, request_path: str) -> str | None
 
 
 def main() -> None:
-    ingress = by_key(render("values-dev.yaml"))[NAME]
+    documents = by_key(render("values-dev.yaml"))
+    ingress = documents[INGRESS_KEY]
     annotations = ingress["metadata"]["annotations"]
-    assert annotations[PREFIX + "use-regex"] == "true"
-    target = annotations[PREFIX + "rewrite-target"]
+    assert annotations[ANNOTATION_PREFIX + "use-regex"] == "true"
+    target = annotations[ANNOTATION_PREFIX + "rewrite-target"]
     (path,) = [
         entry
         for rule in ingress["spec"]["rules"]
@@ -63,6 +68,24 @@ def main() -> None:
     for request_path in NOT_ROUTED:
         actual = nginx_rewrite(path["path"], target, request_path)
         assert actual is None, f"{request_path} must not reach TenantService via this ingress, got {actual}"
+
+    # Every TenantService route on the host, treated as an unanchored regex
+    # prefix: the widest reading ingress-nginx can give a path once one
+    # ingress on the host sets use-regex.
+    tenant_paths = [
+        entry["path"]
+        for (kind, _), document in documents.items()
+        if kind == "Ingress"
+        for rule in document["spec"].get("rules", [])
+        for entry in rule.get("http", {}).get("paths", [])
+        if entry["backend"]["service"]["name"] == "tenantservice"
+    ]
+    assert path["path"] in tenant_paths
+    for request_path in CLUSTER_INTERNAL:
+        for tenant_path in tenant_paths:
+            assert not re.match("^" + tenant_path, request_path, re.IGNORECASE), (
+                f"{request_path} reaches TenantService through {tenant_path}"
+            )
 
     print("PASS: /service/tenant/{id} keeps its public sub-routes and hides internal ones")
 
