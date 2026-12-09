@@ -4,6 +4,9 @@ cert-manager:
   enabled: true
   # Supply the ACME account contact in environment values for a new installation.
   acmeEmail: ""
+  # IngressClass of the HTTP-01 solver Ingress. Change to the Traefik class only
+  # when Traefik serves the public HTTP traffic (docs/traefik-migration.md).
+  http01IngressClass: "nginx"
 
 global:
   # PriorityClass for the stateful data stores (MariaDB), Helm#576. Empty name
@@ -848,6 +851,29 @@ nginxController:
   # See docs/ingress-controller-scope.md for staged upgrades of existing controllers.
   scopeToReleaseNamespace: false
   keepBothRbacScopes: false
+
+# Opt-in Traefik routes next to ingress-nginx (ORISO-Helm#667, docs/traefik-migration.md).
+# Renders traefik.io/v1alpha1 IngressRoutes and Middlewares for global.domainName;
+# the Traefik controller itself (v3.3+, with its CRDs) is installed separately.
+# NGINX keeps serving live traffic until DNS or the load balancer points at Traefik.
+traefik:
+  enabled: false
+  # Entry point names of the Traefik installation.
+  entryPoints:
+    web: web
+    websecure: websecure
+  # Added to every Traefik resource. Set the Traefik kubernetesCRD provider's
+  # labelSelector to match, so only the intended Traefik instance serves them.
+  routeLabels:
+    ingress.oriso.org/controller: traefik
+  # ingress-nginx's default proxy-body-size, applied to routes without their own limit.
+  defaultMaxBodySize: "1m"
+  # Traefik pods admitted by the Keycloak, application and MatrixRTC NetworkPolicies.
+  # Empty namespace means the release namespace only.
+  controller:
+    namespace: "traefik"
+    podLabels:
+      app.kubernetes.io/name: traefik
 
 # IP anonymization proxy — replaces X-Real-IP/X-Forwarded-For with a
 # session-scoped UUID so no ORISO backend ever sees a real client IP.

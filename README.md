@@ -176,6 +176,14 @@ The remaining snippets are migrated under
 Until that work makes snippet disabling possible, setting the new option to
 `false` restores the legacy per-route annotations.
 
+### Traefik next to ingress-nginx
+
+`traefik.enabled: true` adds Traefik IngressRoutes and Middlewares for the same
+host while ingress-nginx keeps serving live traffic, and admits the Traefik pods
+in the Keycloak, application and MatrixRTC NetworkPolicies. Off by default. See
+[docs/traefik-migration.md](docs/traefik-migration.md) for prerequisites, side by
+side testing, cutover, rollback and limitations.
+
 ### SigNoz by environment
 
 With `values-dev.yaml`, `signoz.enabled=true` deploys SigNoz, enables
