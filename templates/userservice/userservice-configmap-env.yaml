@@ -240,6 +240,9 @@ data:
   {{- $absoluteDays := get $notificationRetention "absoluteDays" }}
   EVENT_NOTIFICATION_RETENTION_READ_DAYS: {{ ternary "90" (toString $readDays) (or (eq $readDays nil) (eq (toString $readDays) "")) | quote }}
   EVENT_NOTIFICATION_RETENTION_ABSOLUTE_DAYS: {{ ternary "365" (toString $absoluteDays) (or (eq $absoluteDays nil) (eq (toString $absoluteDays) "")) | quote }}
+  # UserService#1115: off ("0") unless set; an unset or empty value never enables deletion.
+  {{- $handoverRetentionDays := get .Values.userService "caseHandoverRetentionDays" }}
+  CASE_HANDOVER_RETENTION_DAYS: {{ ternary "0" (toString $handoverRetentionDays) (or (eq $handoverRetentionDays nil) (eq (toString $handoverRetentionDays) "")) | quote }}
   # #874 self-help appointment sender stays off until its dependent services are deployed.
   GROUP_APPOINTMENT_MAIL_ENABLED: {{ .Values.userService.groupAppointmentMail.enabled | quote }}
   # UserService#1845: digital group appointments only for these tenant ids; empty = off.
