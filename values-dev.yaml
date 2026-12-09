@@ -319,9 +319,11 @@ consultingTypeService:
 userService:
   # The old 1536Mi/2Gi came from pod metrics (#583) that measured G1's idle
   # young generation, not the live set (155-203 MB over 10 days in SigNoz).
-  # With the heap capped at 640m the pod settles at about 0.75-0.8 GB.
+  # Below a 1792 MiB limit the JVM picks SerialGC on its own; name it so the
+  # choice is visible. Tenant/Agency/ConsultingType already run SerialGC with
+  # 98-180 MB of heap in RAM. Verify RSS and GC pauses after the Dev deploy (#724).
   jvm:
-    toolOptions: "-Xmx640m"
+    toolOptions: "-Xmx640m -XX:+UseSerialGC"
     mallocArenaMax: "2"
   resources:
     requests: { cpu: 100m, memory: 896Mi }
