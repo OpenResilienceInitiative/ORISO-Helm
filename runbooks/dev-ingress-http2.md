@@ -7,6 +7,8 @@ bundles an NGINX version affected by CVE-2026-123007 and CVE-2026-123633 when
 HTTP/2 is enabled. The ConfigMap change lets HTTPS clients use HTTP/1.1.
 See the [NGINX advisories](https://nginx.org/en/security_advisories.html) and
 [controller replacement decision](https://github.com/OpenResilienceInitiative/ORISO-Helm/issues/537).
+The controller's full configuration, including its namespace scope, is in
+[Dev ingress-nginx controller configuration](dev-ingress-controller.md).
 
 ## Reinstall or reconcile the external Dev controller
 
