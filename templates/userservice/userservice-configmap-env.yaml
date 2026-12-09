@@ -245,6 +245,8 @@ data:
   CASE_HANDOVER_RETENTION_DAYS: {{ ternary "0" (toString $handoverRetentionDays) (or (eq $handoverRetentionDays nil) (eq (toString $handoverRetentionDays) "")) | quote }}
   # #874 self-help appointment sender stays off until its dependent services are deployed.
   GROUP_APPOINTMENT_MAIL_ENABLED: {{ .Values.userService.groupAppointmentMail.enabled | quote }}
+  # ADR-036 decision 42: first reply from the journey (ORISO-Admin#1737); only "true" turns it on.
+  ERSTANTWORT_JOURNEYFIRSTREPLY_ENABLED: {{ ternary "true" "false" (eq (toString (dig "erstantwort" "journeyFirstReplyEnabled" false .Values.userService)) "true") | quote }}
   # UserService#1845: digital group appointments only for these tenant ids; empty = off.
   CALENDAR_GROUPS_MATRIX_IDENTITY_TENANTS: {{ dig "calendarGroups" "matrixIdentityTenants" "" .Values.userService | toString | quote }}
   SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: "{{ .Values.global.keycloak.authServerUrl }}/realms/{{ .Values.global.keycloak.realm }}"
