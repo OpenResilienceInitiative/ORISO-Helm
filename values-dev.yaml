@@ -321,7 +321,8 @@ userService:
   # young generation, not the live set (155-203 MB over 10 days in SigNoz).
   # Below a 1792 MiB limit the JVM picks SerialGC on its own; name it so the
   # choice is visible. Tenant/Agency/ConsultingType already run SerialGC with
-  # 98-180 MB of heap in RAM. Verify RSS and GC pauses after the Dev deploy (#724).
+  # 98-180 MB of heap in RAM. Pre-Dev inherits this. Verify RSS and GC pauses
+  # after the Dev deploy (#724).
   jvm:
     toolOptions: "-Xmx640m -XX:+UseSerialGC"
     mallocArenaMax: "2"
