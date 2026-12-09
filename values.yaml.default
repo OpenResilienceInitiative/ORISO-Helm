@@ -712,6 +712,11 @@ addonService:
 userService:
   # Size container requests and limits in the environment overlay.
   resources: {}
+  # Optional JVM settings (#724). Unset renders nothing; -Xmx in toolOptions
+  # overrides the image's -XX:MaxRAMPercentage=75.
+  # jvm:
+  #   toolOptions: "-Xmx640m -XX:+UseSerialGC"   # -> JAVA_TOOL_OPTIONS
+  #   mallocArenaMax: "2"                        # -> MALLOC_ARENA_MAX
   accountInactivity:
     enabled: false
     dryRun: true

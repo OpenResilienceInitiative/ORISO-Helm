@@ -321,10 +321,18 @@ consultingTypeService:
   # enableDeviceDehydration: ORISO-Frontend#2637, pairs with matrix.dehydratedDevices.
   releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 userService:
-  # Requests and limits: pod metrics 23-30 Nov 2026 (#583); JVM limits leave room above MaxRAMPercentage=75.
+  # The old 1536Mi/2Gi came from pod metrics (#583) that measured G1's idle
+  # young generation, not the live set (155-203 MB over 10 days in SigNoz).
+  # Below a 1792 MiB limit the JVM picks SerialGC on its own; name it so the
+  # choice is visible. Tenant/Agency/ConsultingType already run SerialGC with
+  # 98-180 MB of heap in RAM. Pre-Dev inherits this. Verify RSS and GC pauses
+  # after the Dev deploy (#724).
+  jvm:
+    toolOptions: "-Xmx640m -XX:+UseSerialGC"
+    mallocArenaMax: "2"
   resources:
-    requests: { cpu: 100m, memory: 1536Mi }
-    limits: { cpu: 3, memory: 2Gi }
+    requests: { cpu: 100m, memory: 896Mi }
+    limits: { cpu: 3, memory: 1280Mi }
   springProfilesActive: "dev"
   # UserService#1845: digital group appointments only for the Springfield test
   # tenant (2), for the live call test. Keep it empty on every other environment.

@@ -53,6 +53,17 @@ spec:
           image: {{ include "oriso.immutableImage" (list "userService.image" .Values.userService.image) | quote }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           env:
+            {{- with (.Values.userService.jvm | default dict) }}
+            {{- with .toolOptions }}
+            # -Xmx here takes precedence over the image's -XX:MaxRAMPercentage=75.
+            - name: JAVA_TOOL_OPTIONS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .mallocArenaMax }}
+            - name: MALLOC_ARENA_MAX
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             - name: MATRIX_GROUP_POLICY_ENABLED
               valueFrom:
                 configMapKeyRef:
