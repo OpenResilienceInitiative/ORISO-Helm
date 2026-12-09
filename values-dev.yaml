@@ -134,9 +134,9 @@ signoz:
       nodeSelector: *signozNode
       tolerations: *signozTaint
       # Measured on Dev, 2026-12-09: 20.7k znodes, 3.4 MB data, 4.6 MB
-      # snapshots, 2 clients. The upstream 1024 MB heap is fixed with Xms=Xmx,
-      # so the pod held 1137 MiB although old gen used 154 MiB after 6 days.
-      # 256 MB heap plus about 115 MiB JVM overhead fits a 384Mi request.
+      # snapshots, 2 clients. The upstream 1024 MiB heap is fixed (Xms=Xmx),
+      # so the pod held 1137 MiB: 113 MiB of it outside the heap. A 256 MiB
+      # heap plus that overhead fits a 384Mi request.
       heapSize: 256
       resources:
         requests: { cpu: 100m, memory: 384Mi }
