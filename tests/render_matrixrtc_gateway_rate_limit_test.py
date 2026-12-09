@@ -117,12 +117,18 @@ class GatewayRateLimitTest(unittest.TestCase):
                 )
 
     def test_a_scalar_instead_of_a_map_stops_the_render_clearly(self):
-        result = run("--set", "matrixrtcAuth.rateLimit=600")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(
-            "matrixrtcAuth.rateLimit must be a map with windowMs and maxRequests",
-            result.stderr,
-        )
+        # false and 0 matter most: `default dict` would turn them into an empty map.
+        for value in ("600", "false", "0"):
+            with self.subTest(value=value):
+                result = run("--set", f"matrixrtcAuth.rateLimit={value}")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "matrixrtcAuth.rateLimit must be a map with windowMs and maxRequests",
+                    result.stderr,
+                )
+
+    def test_null_rate_limit_keeps_the_gateway_default(self):
+        self.assertFalse(ENV_NAMES & set(gateway_env("--set", "matrixrtcAuth.rateLimit=null")))
 
 
 if __name__ == "__main__":
