@@ -12,6 +12,7 @@ The limit is now settable in values:
 
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -79,9 +80,23 @@ class GatewayRateLimitTest(unittest.TestCase):
         self.assertNotIn("MATRIXRTC_RATE_LIMIT_WINDOW_MS", env)
 
     def test_values_file_numbers_render_as_integers(self):
-        # Helm reads numbers from values files and --set-json as floats.
-        env = gateway_env("--set-json", "matrixrtcAuth.rateLimit={\"maxRequests\": 600}")
+        # Helm reads numbers from values files and --set-json as float64, and
+        # toString writes those as 1e+06 from a million up.
+        env = gateway_env(
+            "--set-json",
+            "matrixrtcAuth.rateLimit={\"maxRequests\": 1000000, \"windowMs\": 3600000}",
+        )
+        self.assertEqual(env["MATRIXRTC_RATE_LIMIT_MAX_REQUESTS"], "1000000")
+        self.assertEqual(env["MATRIXRTC_RATE_LIMIT_WINDOW_MS"], "3600000")
+        with tempfile.TemporaryDirectory() as directory:
+            values = Path(directory) / "rate-limit.yaml"
+            values.write_text(
+                "matrixrtcAuth:\n  rateLimit:\n    maxRequests: 600\n    windowMs: 3600000\n",
+                encoding="utf-8",
+            )
+            env = gateway_env("-f", str(values))
         self.assertEqual(env["MATRIXRTC_RATE_LIMIT_MAX_REQUESTS"], "600")
+        self.assertEqual(env["MATRIXRTC_RATE_LIMIT_WINDOW_MS"], "3600000")
 
     def test_invalid_values_stop_the_render(self):
         for value in ("0", "-5", "abc", "1.5"):
@@ -92,6 +107,22 @@ class GatewayRateLimitTest(unittest.TestCase):
                     "matrixrtcAuth.rateLimit.maxRequests must be a positive integer",
                     result.stderr,
                 )
+        for value in ("1.5", "-5"):
+            with self.subTest(json_value=value):
+                result = run("--set-json", f"matrixrtcAuth.rateLimit={{\"windowMs\": {value}}}")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "matrixrtcAuth.rateLimit.windowMs must be a positive integer",
+                    result.stderr,
+                )
+
+    def test_a_scalar_instead_of_a_map_stops_the_render_clearly(self):
+        result = run("--set", "matrixrtcAuth.rateLimit=600")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "matrixrtcAuth.rateLimit must be a map with windowMs and maxRequests",
+            result.stderr,
+        )
 
 
 if __name__ == "__main__":

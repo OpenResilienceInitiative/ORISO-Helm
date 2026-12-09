@@ -496,14 +496,15 @@ matrixrtcAuth:
     livekitApiSecretKey: "livekit-api-secret"
     redisUrlKey: "redis-url"
   # Token gateway request limit on /livekit/jwt. Empty keeps the gateway's own
-  # default: 120 requests per 60 s. The gateway counts per connecting address,
-  # and that address is the ingress controller pod, not the person (browsers
-  # reach it through ingress-nginx; ORISO hands backends no client IP). So the
-  # limit is shared by everyone behind one controller pod, and a call join
-  # costs two requests: about 60 joins per minute across the platform get 429.
-  # Raise it here as a stopgap; per-person counting belongs in ORISO-Livekit.
-  # Each request makes about five Synapse requests, so keep Synapse capacity in
-  # mind (matrix.resources).
+  # default: 120 requests per 60 s. Each gateway pod counts in memory per
+  # connecting address, and that address is an ingress controller pod, not the
+  # person (browsers reach it through ingress-nginx; ORISO hands backends no
+  # client IP). So everyone behind one controller pod shares one bucket in each
+  # gateway pod, and a call join costs two requests: with one of each, about
+  # 60 joins per minute get 429. The platform ceiling is maxRequests x gateway
+  # replicas x controller pods. Raise it here as a stopgap; per-person counting
+  # belongs in ORISO-Livekit. Each request makes about five Synapse requests,
+  # so size it against Synapse capacity (matrix.resources).
   rateLimit:
     windowMs: ""
     maxRequests: ""

@@ -115,8 +115,16 @@ spec:
             - name: MATRIXRTC_CALL_POLICY_TOKEN_FILE
               value: /run/secrets/call-policy-token
             {{- $rateLimit := .Values.matrixrtcAuth.rateLimit | default dict }}
+            {{- if not (kindIs "map" $rateLimit) }}
+            {{- fail "matrixrtcAuth.rateLimit must be a map with windowMs and maxRequests" }}
+            {{- end }}
             {{- range $key, $env := dict "windowMs" "MATRIXRTC_RATE_LIMIT_WINDOW_MS" "maxRequests" "MATRIXRTC_RATE_LIMIT_MAX_REQUESTS" }}
-            {{- $raw := toString (get $rateLimit $key) }}
+            {{- $value := get $rateLimit $key }}
+            {{- /* Helm reads numbers from values files as float64, which toString writes as 1e+06 from a million up. */}}
+            {{- $raw := toString $value }}
+            {{- if and (kindIs "float64" $value) (eq $value (floor $value)) }}
+            {{- $raw = printf "%.0f" $value }}
+            {{- end }}
             {{- if not (has $raw (list "" "<nil>")) }}
             {{- if not (regexMatch "^[1-9][0-9]*$" $raw) }}
             {{- fail (printf "matrixrtcAuth.rateLimit.%s must be a positive integer" $key) }}
