@@ -158,6 +158,9 @@ in deployment acceptance, including controller error logs.
 
 The default image is `docker.io/livekit/livekit-server:v1.13.11` since Helm#627
 (index `sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20`).
+Since Helm#289 the chart pins it as `v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20`. The tag stays for
+readability; Kubernetes pulls by the digest. On 2026-12-10 the Docker Hub registry
+still returned this index digest for `v1.13.11`.
 On 2026-12-06 it was started locally with all rendered lifecycle CLI flags; it
 accepted them and reported ICE/TCP 7881 and ICE/UDP 7882, as v1.13.5 did.
 

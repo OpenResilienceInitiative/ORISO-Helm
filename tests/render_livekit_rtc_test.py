@@ -127,8 +127,12 @@ class LivekitRtcRenderTest(unittest.TestCase):
         })
         self.assertEqual(config["debug_handler"], {"port": 6060})
 
-    def test_default_image_is_1_13_11(self):
-        self.assertEqual(livekit_image(render()), "docker.io/livekit/livekit-server:v1.13.11")
+    def test_default_image_is_1_13_11_pinned_by_digest(self):
+        # Helm#289: keep the readable release tag (Helm#300) and add the OCI index
+        # digest the registry returned for v1.13.11, so the tag cannot move under us.
+        image = livekit_image(render())
+        self.assertEqual(image, "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20")
+        self.assertRegex(image, r"^[^@\s]+:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$")
 
 
 if __name__ == "__main__":
