@@ -57,3 +57,36 @@ Use the same reviewed checkout. Set `PREVIOUS_LAUNCHER` to the saved file from t
 ```
 
 The offline review fixtures use local synthetic subprocesses. Run them with `python3 -m unittest discover -s tests -p 'test_dev_nightly_deploy.py'`.
+
+## Pin each service to its branch HEAD image (Helm #183)
+
+The per-service scripts under `/root/deploy-script` resolve the mutable `:dev` tag (Pre-Dev scripts use `:pre-dev`) and pin the digest it names. When two merges publish seconds apart, that tag can end on the older image. The deploy then reports success while running old code. [Helm #183](https://github.com/OpenResilienceInitiative/ORISO-Helm/issues/183) records one such case.
+
+[`scripts/resolve_branch_image.py`](../scripts/resolve_branch_image.py) closes that gap without trusting the mutable tag. Give it the image repository and the full branch HEAD commit. It reads the immutable `sha-<first 7 characters>` tag that each publish pushes, verifies every manifest against its sha256, and requires the `org.opencontainers.image.revision` label of every platform image to equal that commit. On success it prints `repository@sha256:<index digest>` and nothing else.
+
+| Exit | Meaning | Deploy script action |
+|---|---|---|
+| 0 | Pinned image printed | Run `kubectl set image` with exactly that output |
+| 3 | The HEAD image is not published yet | Skip this service; the next run retries |
+| 4 | The image names another commit, or has no runnable platform | Stop and investigate |
+| 5 | Registry or network failure | Stop; nothing was deployed |
+| 2 | Wrong arguments | Fix the script |
+
+With `--mutable-tag dev`, it also reports on stderr when the mutable tag points elsewhere. That report is informational; the pinned output is still the HEAD image.
+
+Example for AgencyService. Change only the repository, the image name and the Deployment per service:
+
+```bash
+head=$(git ls-remote https://github.com/OpenResilienceInitiative/ORISO-AgencyService refs/heads/dev | cut -f1)
+[[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "Could not read the dev HEAD" >&2; exit 1; }
+image=$(python3 /opt/oriso/helm/scripts/resolve_branch_image.py \
+  ghcr.io/openresilienceinitiative/oriso-agencyservice "$head" --mutable-tag dev) || exit $?
+kubectl --namespace caritas set image deployment/agencyservice agencyservice="$image"
+kubectl --namespace caritas rollout status deployment/agencyservice --timeout=300s
+```
+
+Use the reviewed checkout path that holds the other Helm scripts on the host in place of `/opt/oriso/helm`. The resolver needs Python 3 and anonymous HTTPS read access to GHCR; the ORISO images are public. Element Call keeps its stricter provenance check in [element-call-dev-provenance.md](element-call-dev-provenance.md).
+
+Run the offline tests with `python3 -m unittest tests/test_resolve_branch_image.py`.
+
+Changing the installed per-service scripts is an operator step. Record it with the operator before the next nightly run, and compare one service's log with the resolved commit afterwards. Serialising the publish workflows in each service repository (a `concurrency` group per branch) remains a separate hardening item in #183.

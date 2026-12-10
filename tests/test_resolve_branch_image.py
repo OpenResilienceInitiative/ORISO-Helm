@@ -1,0 +1,243 @@
+"""Helm #183: deploy the image built from the branch HEAD, pinned by digest.
+
+Two merges seconds apart once left the mutable `:pre-dev` tag on the older
+image, and the deploy pinned that older digest. The resolver must pin the
+immutable `sha-<commit>` image, prove its revision label is the expected
+commit, and fail loudly when that image is missing."""
+
+import hashlib
+import http.server
+import importlib.util
+import io
+import json
+from pathlib import Path
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("resolve_branch_image", ROOT / "scripts" / "resolve_branch_image.py")
+resolver = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(resolver)
+
+REPOSITORY = "ghcr.io/openresilienceinitiative/oriso-agencyservice"
+HEAD = "a827f2c" + "1" * 33
+OLDER = "485240f" + "2" * 33
+INDEX = "application/vnd.oci.image.index.v1+json"
+MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+
+
+def digest(body: bytes) -> str:
+    return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+class FakeRegistry:
+    """In-memory registry with content-addressed manifests and blobs."""
+
+    def __init__(self):
+        self.manifests = {}  # reference (tag or digest) -> (content type, body)
+        self.blobs = {}
+        self.requests = []
+
+    def add_image(self, tag, revision, *, index=True, platforms=("amd64", "arm64")):
+        children = []
+        for architecture in platforms:
+            label = revision.get(architecture) if isinstance(revision, dict) else revision
+            config = json.dumps({"architecture": architecture, "config": {"Labels": {
+                "org.opencontainers.image.revision": label}}}).encode()
+            self.blobs[digest(config)] = config
+            manifest = json.dumps({"schemaVersion": 2, "mediaType": MANIFEST, "config": {
+                "mediaType": "application/vnd.oci.image.config.v1+json", "digest": digest(config),
+                "size": len(config)}, "layers": []}).encode()
+            self.manifests[digest(manifest)] = (MANIFEST, manifest)
+            children.append({"mediaType": MANIFEST, "digest": digest(manifest), "size": len(manifest),
+                             "platform": {"architecture": architecture, "os": "linux"}})
+        if not index:
+            self.manifests[tag] = self.manifests[children[0]["digest"]]
+            return children[0]["digest"]
+        # Build attestations appear as unknown/unknown entries in real GHCR indexes.
+        children.append({"mediaType": MANIFEST, "digest": "sha256:" + "e" * 64, "size": 1,
+                         "platform": {"architecture": "unknown", "os": "unknown"}})
+        body = json.dumps({"schemaVersion": 2, "mediaType": INDEX, "manifests": children}).encode()
+        self.manifests[tag] = (INDEX, body)
+        self.manifests[digest(body)] = (INDEX, body)
+        return digest(body)
+
+    def get(self, path, accept):
+        self.requests.append(path)
+        kind, reference = path.split("/", 1)
+        table = self.manifests if kind == "manifests" else self.blobs
+        if reference not in table:
+            raise resolver.NotFound(path)
+        if kind == "blobs":
+            return {}, table[reference]
+        content_type, body = table[reference]
+        return {"Content-Type": content_type, "Docker-Content-Digest": digest(body)}, body
+
+
+def run(registry, *argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        status = resolver.main(list(argv), registry_factory=lambda host, repository: registry)
+    return status, out.getvalue(), err.getvalue()
+
+
+class ResolveBranchImageTest(unittest.TestCase):
+    def test_pins_the_branch_head_image_by_index_digest(self):
+        registry = FakeRegistry()
+        head = registry.add_image("sha-a827f2c", HEAD)
+        status, out, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, f"{REPOSITORY}@{head}\n")
+
+    def test_mutable_tag_that_lost_the_race_is_reported_and_not_deployed(self):
+        # The #183 incident: :pre-dev ended on the older merge.
+        registry = FakeRegistry()
+        head = registry.add_image("sha-a827f2c", HEAD)
+        registry.add_image("pre-dev", OLDER)
+        status, out, err = run(registry, REPOSITORY, HEAD, "--mutable-tag", "pre-dev")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, f"{REPOSITORY}@{head}\n")
+        self.assertIn(":pre-dev", err)
+        self.assertIn(OLDER, err)
+
+    def test_matching_mutable_tag_is_silent(self):
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", HEAD)
+        registry.add_image("dev", HEAD)
+        status, _, err = run(registry, REPOSITORY, HEAD, "--mutable-tag", "dev")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(err, "")
+
+    def test_missing_head_image_fails_loudly(self):
+        registry = FakeRegistry()
+        registry.add_image("pre-dev", OLDER)
+        status, out, err = run(registry, REPOSITORY, HEAD, "--mutable-tag", "pre-dev")
+        self.assertEqual(status, resolver.EXIT_NOT_PUBLISHED)
+        self.assertEqual(out, "")
+        self.assertIn("sha-a827f2c", err)
+
+    def test_wrong_revision_label_is_refused(self):
+        # A short-SHA tag that names a different full commit must not deploy.
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", OLDER)
+        status, out, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, resolver.EXIT_WRONG_REVISION)
+        self.assertEqual(out, "")
+        self.assertIn(OLDER, err)
+
+    def test_every_platform_must_carry_the_revision(self):
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", {"amd64": HEAD, "arm64": OLDER})
+        status, _, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, resolver.EXIT_WRONG_REVISION, err)
+
+    def test_single_platform_manifest_is_pinned(self):
+        registry = FakeRegistry()
+        head = registry.add_image("sha-a827f2c", HEAD, index=False, platforms=("amd64",))
+        status, out, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, f"{REPOSITORY}@{head}\n")
+
+    def test_index_without_runnable_platform_is_refused(self):
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", HEAD, platforms=())
+        status, _, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, resolver.EXIT_WRONG_REVISION)
+        self.assertIn("no image", err)
+
+    def test_body_that_does_not_match_its_digest_is_refused(self):
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", HEAD)
+        content_type, body = registry.manifests["sha-a827f2c"]
+        original = registry.get
+
+        def tampered(path, accept):
+            headers, data = original(path, accept)
+            if path == "manifests/sha-a827f2c":
+                headers = {**headers, "Docker-Content-Digest": "sha256:" + "0" * 64}
+            return headers, data
+        registry.get = tampered
+        status, out, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, resolver.EXIT_REGISTRY)
+        self.assertEqual(out, "")
+
+    def test_rejects_short_or_invalid_commits_and_tagged_repositories(self):
+        registry = FakeRegistry()
+        for argv in ((REPOSITORY, "a827f2c"), (REPOSITORY, "A" * 40), (REPOSITORY + ":dev", HEAD),
+                     (REPOSITORY + "@sha256:" + "a" * 64, HEAD), ("oriso-agencyservice", HEAD)):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    resolver.main(list(argv), registry_factory=lambda host, repository: registry)
+                self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(registry.requests, [])
+
+
+class AnonymousTokenHandler(http.server.BaseHTTPRequestHandler):
+    """Minimal registry that demands an anonymous bearer token, like GHCR."""
+
+    registry = None
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/token?"):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"token": "anonymous-pull"}).encode())
+            return
+        if self.headers.get("Authorization") != "Bearer anonymous-pull":
+            self.send_response(401)
+            realm = f"http://{self.headers['Host']}/token"
+            self.send_header("WWW-Authenticate",
+                             f'Bearer realm="{realm}",service="test",scope="repository:x:pull"')
+            self.end_headers()
+            return
+        prefix = "/v2/openresilienceinitiative/oriso-agencyservice/"
+        try:
+            headers, body = self.registry.get(self.path[len(prefix):], self.headers.get("Accept"))
+        except resolver.NotFound:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class HttpRegistryTest(unittest.TestCase):
+    def setUp(self):
+        self.registry = FakeRegistry()
+        AnonymousTokenHandler.registry = self.registry
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AnonymousTokenHandler)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def factory(self, host, repository):
+        self.assertEqual((host, repository), ("ghcr.io", "openresilienceinitiative/oriso-agencyservice"))
+        return resolver.HttpRegistry(self.base, repository, allow_insecure_for_tests=True)
+
+    def test_anonymous_token_flow_and_missing_tag(self):
+        head = self.registry.add_image("sha-a827f2c", HEAD)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = resolver.main([REPOSITORY, HEAD], registry_factory=self.factory)
+        self.assertEqual((status, out.getvalue()), (0, f"{REPOSITORY}@{head}\n"), err.getvalue())
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            status = resolver.main([REPOSITORY, OLDER], registry_factory=self.factory)
+        self.assertEqual(status, resolver.EXIT_NOT_PUBLISHED)
+
+    def test_plain_http_is_refused_outside_tests(self):
+        with self.assertRaises(ValueError):
+            resolver.HttpRegistry(self.base, "openresilienceinitiative/oriso-agencyservice")
+
+
+if __name__ == "__main__":
+    unittest.main()
