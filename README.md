@@ -193,7 +193,9 @@ slows startup and request latency; it never prevents an OOM kill. Synapse was
 throttled at a 500m limit on 21 Nov 2026 and MatrixRTC calls failed behind it.
 Their CPU request is the share they are guaranteed when a node is busy. The
 Java images use `-XX:MaxRAMPercentage=75`, so the memory limit also sets the
-heap.
+heap, unless `userService.jvm.toolOptions` passes an explicit `-Xmx`, which
+wins. Dev caps the UserService heap that way (`-Xmx640m`), so raising its
+memory limit there does not enlarge the heap.
 
 **Restart impact.** A change to a default changes the pod templates, so every
 affected pod restarts once at the next `helm upgrade`. That includes ClickHouse,

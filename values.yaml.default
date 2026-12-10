@@ -325,7 +325,7 @@ storybook:
   enabled: false
   replicas: 1
   image: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
-  adminImage: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
+  adminImage: "ghcr.io/openresilienceinitiative/oriso-admin-storybook:dev"
   pullPolicy: Always
   imagePullSecrets: []
   # Chart default: `storybook` in oriso.resourceDefaults (templates/_helpers.tpl). Keys set here deep-merge over it
@@ -701,6 +701,11 @@ userService:
   # Chart default: `userservice` in oriso.resourceDefaults (templates/_helpers.tpl). Keys set here deep-merge over it
   # (e.g. only limits.memory); `{}` keeps the default.
   resources: {}
+  # Optional JVM settings (#724). Unset renders nothing; -Xmx in toolOptions
+  # overrides the image's -XX:MaxRAMPercentage=75.
+  # jvm:
+  #   toolOptions: "-Xmx640m -XX:+UseSerialGC"   # -> JAVA_TOOL_OPTIONS
+  #   mallocArenaMax: "2"                        # -> MALLOC_ARENA_MAX
   accountInactivity:
     enabled: false
     dryRun: true
@@ -776,6 +781,11 @@ userService:
   eventNotificationRetention:
     readDays: 90
     absoluteDays: 365
+
+  # UserService#1115: finished case handover records are deleted this many days after creation;
+  # records that still drive a workflow stay. 0 or less switches the job off. Ships OFF (0) until
+  # the data protection officer approves the period; the DSFA proposal is 365 (12 months).
+  caseHandoverRetentionDays: 0
 
   # 2FA / OTP login posture — enabled by default.
   otpAllowedForUsers: "true"

@@ -116,7 +116,8 @@ signoz:
     # The central SigNoz stack runs on its own worker (#701): label and NoSchedule
     # taint come from that node group. Apps don't tolerate the taint; the node
     # agent and the CSI node pods tolerate every taint and still run there.
-    # Requests and limits come from the chart defaults (#701).
+    # Requests and limits come from the chart defaults (#701), except the
+    # ZooKeeper memory and heap below (#723).
     nodeSelector: &signozNode
       oriso.io/node-role: signoz
     tolerations: &signozTaint
@@ -128,6 +129,15 @@ signoz:
     zookeeper:
       nodeSelector: *signozNode
       tolerations: *signozTaint
+      # Measured on Dev, 2026-12-09: 20.7k znodes, 3.4 MB data, 4.6 MB
+      # snapshots, 2 clients. The upstream 1024 MiB heap is fixed (Xms=Xmx),
+      # so the pod held 1137 MiB: 113 MiB of it outside the heap. A 256 MiB
+      # heap plus that overhead fits a 384Mi request.
+      heapSize: 256
+      resources:
+        # Memory only: CPU comes from the chart default (#701).
+        requests: { memory: 384Mi }
+        limits: { memory: 512Mi }
     clickhouseOperator:
       nodeSelector: *signozNode
       tolerations: *signozTaint
@@ -233,7 +243,7 @@ healthDashboard:
 storybook:
   enabled: true
   image: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
-  adminImage: "ghcr.io/openresilienceinitiative/oriso-storybook:dev"
+  adminImage: "ghcr.io/openresilienceinitiative/oriso-admin-storybook:dev"
   imagePullSecrets:
     - name: registry-secret
   ingress:
@@ -261,6 +271,19 @@ consultingTypeService:
   # enableDeviceDehydration: ORISO-Frontend#2637, pairs with matrix.dehydratedDevices.
   releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 userService:
+  # The old 1536Mi/2Gi came from pod metrics (#583) that measured G1's idle
+  # young generation, not the live set (155-203 MB over 10 days in SigNoz).
+  # Below a 1792 MiB limit the JVM picks SerialGC on its own; name it so the
+  # choice is visible. Tenant/Agency/ConsultingType already run SerialGC with
+  # 98-180 MB of heap in RAM. Pre-Dev inherits this. Verify RSS and GC pauses
+  # after the Dev deploy (#724).
+  jvm:
+    toolOptions: "-Xmx640m -XX:+UseSerialGC"
+    mallocArenaMax: "2"
+  resources:
+    # Memory only: CPU comes from the chart default, with no CPU limit (#701).
+    requests: { memory: 896Mi }
+    limits: { memory: 1280Mi }
   springProfilesActive: "dev"
   # UserService#1845: digital group appointments only for the Springfield test
   # tenant (2), for the live call test. Keep it empty on every other environment.

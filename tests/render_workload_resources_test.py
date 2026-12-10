@@ -136,7 +136,9 @@ class WorkloadResourceDefaultsTest(unittest.TestCase):
                       "--set-string", "jobResources.pythonScript.limits.memory=256Mi")
         user = resources_of(docs, "userservice")
         self.assertEqual(user["limits"], {"memory": "3Gi"})
-        self.assertEqual(user["requests"], DEFAULTS["userservice"]["requests"])
+        # Dev sets only the memory request (#724); the CPU request still comes from the default.
+        self.assertEqual(user["requests"], {"cpu": DEFAULTS["userservice"]["requests"]["cpu"],
+                                            "memory": resources_of(self.dev, "userservice")["requests"]["memory"]})
         mongo = resources_of(docs, "mongodb")
         self.assertEqual(mongo["requests"]["cpu"], "400m")
         self.assertEqual(mongo["requests"]["memory"], resources_of(self.dev, "mongodb")["requests"]["memory"])
