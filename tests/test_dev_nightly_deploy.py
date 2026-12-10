@@ -97,6 +97,7 @@ class DevNightlyDeployTest(unittest.TestCase):
                     (scripts / "deploy-admin-dev.sh").chmod(0o600)
                 executable(folder / "flock", "exit 0")
                 executable(folder / "timeout", """
+printf '%s\\n' "$1" >> "$EVENTS.timeout"
 shift
 if [[ "$SCENARIO" == provider_timeout && "$1" == */deploy-userservice-dev.sh ]]; then exit 124; fi
 exec "$@"
@@ -139,6 +140,10 @@ exec "$@"
                 else:
                     self.assertIn("agencyservice complete", recorded)
                     self.assertIn("admin start", recorded)
+                    # Room for the 15-minute HEAD image wait plus the rollout (Helm #183).
+                    durations = Path(f"{events}.timeout").read_text().split()
+                    self.assertTrue(durations)
+                    self.assertEqual(set(durations), {"30m"}, output)
                 if scenario == "provider_blocked":
                     self.assertNotIn("userservice start", recorded)
                     self.assertIn("UserService was blocked", output)

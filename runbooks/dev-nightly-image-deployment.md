@@ -72,7 +72,7 @@ The per-service scripts under `/root/deploy-script` resolve the mutable `:dev` t
 | 5 | Registry, network or content failure, including a tag whose platform images are missing | Exit non-zero; nothing was deployed |
 | 2 | Wrong arguments | Fix the script |
 
-`--wait-seconds 900` follows Frank's decision of 10 December: when a merge lands just before the nightly run, the script re-checks every minute for up to 15 minutes before it skips the service. The launcher allows each service script 22 minutes, enough for that wait plus the 5-minute rollout check. Services run in parallel inside a wave, so one late image delays its wave by at most that long.
+`--wait-seconds 900` follows Frank's decision of 10 December: when a merge lands just before the nightly run, the script re-checks every minute for up to 15 minutes before it skips the service. Brief registry or network errors during the wait are retried too; content that fails verification is not. The launcher allows each service script 30 minutes: the wait, the image check, and the 5-minute rollout check, with room for slow registry calls. Services run in parallel inside a wave, but UserService and TenantService run one after the other. If both wait, the backend wave and the launcher lock can last up to about an hour, so plan launcher maintenance outside 01:00–02:15 UTC. The HEAD is read once, when the service script starts. A commit merged during the wait is deployed the next night.
 
 With `--mutable-tag dev`, it also reports on stderr when the mutable tag points elsewhere or cannot be read. That report never changes the result; the printed image is still the verified HEAD image.
 

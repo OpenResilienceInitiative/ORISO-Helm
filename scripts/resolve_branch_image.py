@@ -35,8 +35,6 @@ import urllib.request
 from typing import Callable
 
 EXIT_NOT_PUBLISHED = 3
-POLL_SECONDS = 60
-MAX_WAIT_SECONDS = 3600
 EXIT_WRONG_REVISION = 4
 EXIT_REGISTRY = 5
 
@@ -55,6 +53,8 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # host/path without tag or digest, lowercase as registries require.
 REPOSITORY = re.compile(r"(?P<host>[a-z0-9.-]+\.[a-z]{2,}(?::[0-9]+)?)/(?P<path>[a-z0-9._/-]+)")
 TIMEOUT_SECONDS = 20
+POLL_SECONDS = 60
+MAX_WAIT_SECONDS = 3600
 # Token endpoints the anonymous flow may use besides the registry host itself.
 KNOWN_TOKEN_HOSTS = {"auth.docker.io"}
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
@@ -66,6 +66,10 @@ class NotFound(Exception):
 
 class RegistryError(Exception):
     """The registry answered in a way that cannot be trusted or used."""
+
+
+class TransientRegistryError(RegistryError):
+    """Rate limit, server error or expired access: worth retrying while waiting."""
 
 
 class _SafeRedirects(urllib.request.HTTPRedirectHandler):
@@ -137,9 +141,13 @@ class HttpRegistry:
             except urllib.error.HTTPError as error:
                 if error.code == 404:
                     raise NotFound(path) from None
-                if error.code == 401 and attempt == 1 and not self.token:
+                if error.code == 401 and attempt == 1:
+                    # First request, or a pull token that expired during a long wait.
+                    self.token = None
                     self._fetch_token(error.headers.get("WWW-Authenticate", ""))
                     continue
+                if error.code in (401, 408, 429) or error.code >= 500:
+                    raise TransientRegistryError(f"registry answered HTTP {error.code} for {path}") from None
                 raise RegistryError(f"registry answered HTTP {error.code} for {path}") from None
         raise RegistryError(f"registry refused {path}")
 
@@ -257,15 +265,20 @@ def main(argv: list[str] | None = None,
             try:
                 digest, revisions = _revisions(registry, immutable_tag)
                 break
-            except NotFound:
+            except (NotFound, TransientRegistryError, OSError, http.client.HTTPException) as error:
+                # Keep waiting through a missing image and through brief registry or network
+                # trouble; content that fails verification is never retried.
                 remaining = deadline - monotonic()
-                if remaining <= 0:
+                if remaining < 1:
+                    if not isinstance(error, NotFound):
+                        raise
                     waited = f" after waiting {args.wait_seconds} s" if args.wait_seconds else ""
                     print(f"No image for {args.commit}{waited}: {args.repository}:{immutable_tag} is missing. "
                           "Its publish has not finished; nothing was deployed.", file=sys.stderr)
                     return EXIT_NOT_PUBLISHED
                 pause = min(POLL_SECONDS, remaining)
-                print(f"{args.repository}:{immutable_tag} not published yet; waiting "
+                reason = "not published yet" if isinstance(error, NotFound) else f"unreachable ({error})"
+                print(f"{args.repository}:{immutable_tag} {reason}; retrying in "
                       f"{pause:.0f} s ({remaining:.0f} s left).", file=sys.stderr)
                 sleep(pause)
             except LookupError as error:

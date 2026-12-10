@@ -59,8 +59,9 @@ deploy_service() {
   fi
 
   printf 'START   %-28s\n' "$service"
-  # 22 min: a service may wait up to 15 min for its HEAD image (Helm #183), then roll out.
-  if timeout 22m "$script"; then
+  # 30 min: a service may wait up to 15 min for its HEAD image (Helm #183), verify it,
+  # then allow 5 min for the rollout check, with room for slow registry calls.
+  if timeout 30m "$script"; then
     printf 'SUCCESS %-28s\n' "$service"
   else
     local status=$?
