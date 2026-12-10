@@ -10,7 +10,8 @@ the files the Dev overlay deploys:
     `values-dev.yaml` renders,
   * `config.yaml` and `scan.py` exactly as the chart renders them for Dev
     (only the homeserver URL points at a local stand-in for Synapse),
-  * the same users, read-only root filesystem and arguments as the pod.
+  * the users, groups, dropped capabilities, read-only root filesystem,
+    memory limits, command and arguments of the rendered pod.
 
 Then it asks the scanner for files the way the Frontend does
 (`src/services/mediaContentScanner.ts`): POST `download_encrypted` with a bearer
@@ -36,6 +37,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -72,17 +74,25 @@ EICAR = (
 ).encode("ascii")
 
 MOCK_HOMESERVER = r'''
-import http.server, os, sys
+import http.server, os, sys, urllib.parse
 ROOT = "/media"
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if not self.path.startswith("/_matrix/client/v1/media/download/"):
+        path = urllib.parse.urlsplit(self.path).path
+        if not path.startswith("/_matrix/client/v1/media/download/"):
             self.send_response(404)
             self.end_headers()
             return
-        media_id = self.path.rstrip("/").rsplit("/", 1)[-1]
+        # Like Synapse's authenticated media: no forwarded token, no file.
+        if self.headers.get("Authorization") != "Bearer scanner-test":
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"errcode":"M_MISSING_TOKEN"}')
+            return
+        media_id = path.rstrip("/").rsplit("/", 1)[-1]
         path = os.path.join(ROOT, os.path.basename(media_id))
-        if "/download/" not in self.path or not os.path.isfile(path):
+        if not os.path.isfile(path):
             self.send_response(404)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -112,7 +122,39 @@ except OSError:
 
 
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
+    if check and result.returncode:
+        raise AssertionError("docker %s failed (%d): %s" % (
+            " ".join(args[:2]), result.returncode, result.stderr.strip()[-2000:]))
+    return result
+
+
+def docker_memory(quantity: str) -> str:
+    """Kubernetes memory quantity (e.g. 2Gi, 512Mi) as a Docker --memory value."""
+    match = re.fullmatch(r"(\d+)(Ki|Mi|Gi)?", quantity)
+    assert match, "unsupported memory quantity %r" % quantity
+    return match.group(1) + {"Ki": "k", "Mi": "m", "Gi": "g", None: "b"}[match.group(2)]
+
+
+def hardening_flags(pod_context: dict, container: dict) -> list[str]:
+    """Docker flags for the rendered pod and container securityContext."""
+    context = {**pod_context, **container.get("securityContext", {})}
+    user = str(context["runAsUser"])
+    if "runAsGroup" in context:
+        user += ":%d" % context["runAsGroup"]
+    flags = ["--user", user]
+    if "fsGroup" in pod_context:
+        flags += ["--group-add", str(pod_context["fsGroup"])]
+    for capability in context.get("capabilities", {}).get("drop", []):
+        flags += ["--cap-drop", capability]
+    if context.get("allowPrivilegeEscalation") is False:
+        flags += ["--security-opt", "no-new-privileges"]
+    if context.get("readOnlyRootFilesystem"):
+        flags.append("--read-only")
+    limit = container.get("resources", {}).get("limits", {}).get("memory")
+    if limit:
+        flags += ["--memory", docker_memory(limit)]
+    return flags
 
 
 def docker_available() -> bool:
@@ -221,6 +263,7 @@ class ScannerStack:
         deployment = get(documents, "Deployment", "media-scanner")
         self.scanner_spec = container_spec(deployment, "content-scanner")
         self.clamav_spec = container_spec(deployment, "clamav")
+        self.pod_context = deployment["spec"]["template"]["spec"]["securityContext"]
         self.clamav_port = self.clamav_spec["ports"][0]["containerPort"]
 
         config = yaml.safe_load(configmap["data"]["config.yaml"])
@@ -277,15 +320,12 @@ class ScannerStack:
         self.start_clamav()
         self.wait_for_clamd()
 
-        command = ["run", "-d", "--name", self.scanner, "--network", "container:" + self.netns]
-        context = self.scanner_spec["securityContext"]
-        if context.get("readOnlyRootFilesystem"):
-            command.append("--read-only")
-        command += [
-            "--user", "1000:1000",
-            "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges",
-            "--tmpfs", "/tmp/mcs:uid=1000,gid=1000,mode=0700",
+        command = [
+            "run", "-d", "--name", self.scanner, "--network", "container:" + self.netns,
+            *hardening_flags(self.pod_context, self.scanner_spec),
+            # The pod's emptyDir; owned like fsGroup would make it.
+            "--tmpfs", "/tmp/mcs:uid=%d,gid=%d,mode=0770" % (
+                self.pod_context["runAsUser"], self.pod_context["fsGroup"]),
             "-v", "%s:/config:ro" % self.config_dir,
             "-v", "%s:/scripts:ro" % self.scripts_dir,
             "-v", "%s:/crypto:ro" % self.crypto_dir,
@@ -302,13 +342,13 @@ class ScannerStack:
         self.wait_for_scanner()
 
     def start_clamav(self) -> None:
-        context = self.clamav_spec["securityContext"]
         docker(
             "run", "-d", "--name", self.clamav,
             "--network", "container:" + self.netns,
-            "--user", "%d:%d" % (context["runAsUser"], context["runAsGroup"]),
-            "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges",
+            *hardening_flags(self.pod_context, self.clamav_spec),
+            # Scan with the baked-in signatures only: every CI run updating
+            # from shared runner IPs would risk the ClamAV CDN's rate limit.
+            "-e", "CLAMAV_NO_FRESHCLAMD=true",
             "--entrypoint", self.clamav_spec["command"][0],
             self.clamav_spec["image"],
         )

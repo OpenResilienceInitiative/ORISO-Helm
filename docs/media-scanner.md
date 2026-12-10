@@ -181,8 +181,10 @@ Nothing in this chart rolls out on its own. For each environment:
    ready. If `content-scanner` restarts with `can't open '/data/config.yaml'`,
    the chart predates ORISO-Helm#672; upgrade it.
 4. `GET https://<domain>/_matrix/media_proxy/unstable/public_key` returns a key.
-5. In a chat, attach a DOCX containing the EICAR string: it must never open
-   for the other side; a clean PDF opens.
+5. In a chat, attach the EICAR test file as its own file (a plain
+   `eicar.com`, or a DOCX/zip that contains it as a separate part, as the CI
+   test does): it must never open for the other side; a clean PDF opens.
+   EICAR typed as text into a Word document is not detected by ClamAV.
 6. Scale the deployment to zero: attachments stop opening (no bypass). Scale
    back to one.
 
@@ -195,8 +197,9 @@ root; it needs `helm` and PyYAML.
 
 `tests/media_scanner_eicar_test.py` is the runtime proof (ORISO-Helm#672). It
 renders the chart with `values-dev.yaml`, starts the pinned scanner and ClamAV
-images with Docker exactly as the pod runs them (only Synapse is replaced by a
-local stand-in), and requests encrypted attachments the way the Frontend does:
+images with Docker under the rendered pod's users, capabilities, read-only
+root filesystem and memory limits (only Synapse is replaced by a local
+stand-in, and ClamAV uses its baked-in signatures without updating), and requests encrypted attachments the way the Frontend does:
 
 - a clean PDF and a clean DOCX are released unchanged;
 - a DOCX carrying the EICAR test string is blocked with `MCS_MEDIA_NOT_CLEAN`,
