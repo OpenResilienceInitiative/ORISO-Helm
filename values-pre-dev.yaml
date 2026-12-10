@@ -7,9 +7,14 @@
 #   helm upgrade --install caritas ./ -n caritas --create-namespace \
 #     -f values.yaml -f values-dev.yaml -f values-pre-dev.yaml -f secrets.yaml
 #
+# The first upgrade after the ingress hardening (ORISO-Helm#536) is staged; this
+# command alone is refused until then. See "Ingress hardening" below.
+#
 # Deliberate deltas from Dev: host and public URLs, Matrix identity, SigNoz labels and private UI,
 # no chart-managed Storybook, no dummy data, no release-toggle override, the closed mail-locale gate required by
-# tests/render_pending_mail_locale_optin_test.py, and the Spring profile (see below).
+# tests/render_pending_mail_locale_optin_test.py, the Spring profile (see below), and the
+# bundled controller's ingress hardening with its route migrations (Dev's external controller
+# keeps the same settings in its own configuration).
 #
 # Inherited from Dev, and new on Pre-Dev compared with the old standalone overlay
 # (helm template of both stacks, 2026-10-21):
@@ -103,17 +108,21 @@ storybook:
 # runs the chart's bundled controller (the external one exists only on Dev).
 # Final state: no snippet annotations, Secrets readable only in the release
 # namespace. The chart refuses to reach it from the current cluster-wide
-# controller in one upgrade. On the first deploy, add --set overrides per stage
-# and verify each rollout (docs/ingress-controller-scope.md,
-# docs/ingress-snippet-shutdown.md, docs/signoz-ingress-route-gateway.md):
-#   1. nginxController.keepBothRbacScopes=true, disableSnippetAnnotations=false,
+# controller in one upgrade. On the first deploy, stage it and verify each step
+# (docs/ingress-controller-scope.md, docs/ingress-snippet-shutdown.md,
+# docs/signoz-ingress-route-gateway.md, README "Move ingress header ..."):
+#   0. Before any upgrade: every nginx-class Ingress must live in the release
+#      namespace (the scoped controller ignores all others), and the live
+#      controller ConfigMap gets global-allowed-response-headers:
+#      Permissions-Policy and limit-req-status-code: "429"; verify the reload.
+#   1. --set overrides: nginxController.keepBothRbacScopes=true,
+#      nginxController.disableSnippetAnnotations=false,
 #      signoz.orisoIngress.useRouteGateway=false,
 #      matrix.routeServerDiscoveryViaSynapse=false
 #   2. keepBothRbacScopes=true, disableSnippetAnnotations=false
-#   3. keepBothRbacScopes=true
+#   3. keepBothRbacScopes=true (Ingresses outside the chart, such as the
+#      predev-sync Storybook, must carry no snippet by now)
 #   4. no overrides
-# Ingresses deployed outside the chart (predev-sync Storybook) must carry no
-# snippet before stage 3 and must live in the release namespace.
 nginxController:
   # Standard Permissions-Policy header and HTTP 429 instead of snippets.
   useStandardRoutePolicies: true

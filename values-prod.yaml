@@ -125,10 +125,12 @@ userService:
 
 # Ingress hardening (ORISO-Helm#536, Frank's decision of 10 Dec 2026) for the
 # bundled controller. Final state: no snippet annotations, Secrets readable only
-# in the release namespace. A fresh install applies it directly. An existing
-# cluster-wide controller must be staged (docs/ingress-controller-scope.md,
-# docs/ingress-snippet-shutdown.md); Argo CD renders offline, so the chart's
-# live guards do not run there and the operator applies the stages.
+# in the release namespace. A fresh install applies it directly.
+# An existing installation must NOT sync this in one step: Argo CD renders
+# offline, so the chart's live guards (RBAC rollout, live snippet inventory) do
+# not run. Before syncing, the operator moves every nginx-class Ingress into the
+# release namespace or off this controller, then applies the stages listed in
+# values-pre-dev.yaml through the installation's own values, verifying each.
 nginxController:
   # Standard Permissions-Policy header and HTTP 429 instead of snippets.
   useStandardRoutePolicies: true
