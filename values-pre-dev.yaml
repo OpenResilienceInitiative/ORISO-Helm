@@ -142,3 +142,9 @@ matrixrtcAuth:
 healthDashboard:
   ingress:
     basicAuth: true
+
+livekit:
+  # Helm#289: the pin lives here too, because deploys load the operator's own,
+  # git-ignored values.yaml (tag-only before Helm#289) ahead of this overlay.
+  # Keep it equal to values.yaml.default; tests/render_livekit_rtc_test.py checks it.
+  image: "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"

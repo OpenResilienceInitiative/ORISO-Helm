@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -135,6 +136,24 @@ class LivekitRtcRenderTest(unittest.TestCase):
         for overlay in ("values-dev.yaml", "values-pre-dev.yaml", "values-prod.yaml"):
             with self.subTest(overlay=overlay):
                 self.assertEqual(livekit_image(render("-f", os.path.join(CHART_DIR, overlay))), expected)
+
+    def test_overlays_pin_the_image_over_an_operator_values_yaml(self):
+        # Deploys load the operator's own, git-ignored values.yaml (a copy of
+        # values.yaml.default made before Helm#289, so tag-only) and then the
+        # environment overlay. The overlay must carry the pin, or the first
+        # upgrade after Helm#289 fails to render on every environment.
+        stale = "docker.io/livekit/livekit-server:v1.13.11"
+        expected = "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as operator_values:
+            yaml.safe_dump({"livekit": {"image": stale}}, operator_values)
+        self.addCleanup(os.unlink, operator_values.name)
+        for overlay in ("values-dev.yaml", "values-pre-dev.yaml", "values-prod.yaml"):
+            with self.subTest(overlay=overlay):
+                documents = render(
+                    "-f", operator_values.name,
+                    "-f", os.path.join(CHART_DIR, overlay),
+                )
+                self.assertEqual(livekit_image(documents), expected)
 
     def test_image_without_digest_is_refused(self):
         for image in ("docker.io/livekit/livekit-server:v1.13.11",
