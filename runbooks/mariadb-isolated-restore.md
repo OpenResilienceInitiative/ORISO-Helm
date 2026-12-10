@@ -53,12 +53,21 @@ This applies when a dump is restored into an environment that UserService serves
 the isolated verification above. A backup can still hold appointment rows that the UserService
 retention job (OpenResilienceInitiative/ORISO-UserService#1880) has deleted since.
 
-1. Restore the appointment encryption master key Secret first
+1. Determine whether the backup contains encrypted appointment data. For encrypted backups,
+   restore the appointment encryption master key Secret before UserService starts
    ([appointment-encryption-master-key.md](appointment-encryption-master-key.md)): same name,
    same `master-key` and `master-key-id` as when the dump was written. Backups taken
    during master-key rotation may need both key pairs: follow the mixed-ID restore
-   instructions in that runbook and check stored IDs before starting UserService.
-2. Keep UserService scaled to 0 while the schemas are imported, and keep ingress closed.
+   instructions in that runbook and check stored IDs after import, before starting UserService.
+   A confirmed unencrypted backup from an installation that never enabled appointment
+   encryption does not require an appointment key Secret or a key-ID check. Do not
+   discard an existing installation's keys or disable encryption to bypass a restore failure.
+   If the backup's encryption state is unknown, stop and establish it before startup.
+2. Keep UserService scaled to 0 while the schemas are imported. Close ingress and block
+   internal application traffic to UserService for the entire restore, on both the dry-run
+   and already-accepted-counts paths. Keep that isolation even when the pod becomes Ready;
+   opening ingress is not the only way applications can reach the Service. Restore access
+   only after the final acceptance gate in step 5.
 3. Check `userService.appointmentRetention.dryRun` for the environment. While it is `true` (the
    chart default until the Dev dry run is accepted), the start-up run only counts and deletes
    nothing: past rows from the dump stay readable. If accepted counts are missing, keep
