@@ -41,13 +41,13 @@ DNS or the load balancer. Nothing in this change switches traffic.
 | `rewrite-target` | `replacePathRegex`; regexes end in `.*$` where nginx dropped the rest of the URI (`/service/tenant/<id>`) |
 | `permanent-redirect` (Element Call host, legacy room links, Storybook) | `redirectRegex` to the fixed URL |
 | Permissions-Policy snippet / custom headers | `headers.permissionsPolicy` on the same routes |
-| `enable-cors` (UserService, `/livekit/jwt`) | `headers.accessControl*`; preflights are answered at the edge |
+| `enable-cors` (UserService, `/livekit/jwt`) | `headers.accessControl*`; preflights are answered at the edge (200 instead of 204). UserService sends a literal `*` without `allowCredentials`, because with it Traefik echoes any `Origin` and would allow credentialed cross-site reads that nginx's `*` never allows |
 | `limit-rps`/`limit-rpm` × burst multiplier, `limit-whitelist`, 429 | `rateLimit` (average, period, burst = rate × multiplier); exempt CIDRs as a higher-priority `ClientIP` route; Traefik answers 429 |
 | `proxy-body-size` (default 1m, Matrix 10m, add-ons 16m, scanner, RUM 32k, E2E 256k) | `buffering.maxRequestBodyBytes` → 413, only on non-GET/HEAD routes so downloads, long polls and WebSockets stream unbuffered |
 | `auth-url` (account inactivity gate) + `auth-proxy-set-headers` | `forwardAuth` (GET) forwarding only `Authorization`, `Cookie`, `X-Tenant-Id`, `tenantId` |
 | `auth-type: basic` (Storybook, health dashboard, SigNoz E2E) | `basicAuth` reading the same htpasswd Secret |
 | `denylist-source-range: 0.0.0.0/0,::/0` (direct media) | `ipAllowList` that no client matches → 403 |
-| `server-snippet` `/_synapse` guard | Only `/_synapse/client` is routed to Synapse; Traefik's `sanitizePath` resolves `..` and `//` before routing |
+| `server-snippet` `/_synapse` guard | Only `/_synapse/client` is routed to Synapse; every other `/_synapse/` path is refused (403 instead of nginx's 404) instead of reaching the SPA. Traefik's `sanitizePath` resolves `..` and `//` before routing |
 | `server-snippet` static `/.well-known/matrix/server` | Routed to Synapse's discovery listener (port `discovery`, 8802) |
 | SigNoz snippets (method, encoding, rewrite) | Routed through the existing SigNoz route gateway |
 | `proxy-read/send-timeout` 3600 (SFU), scanner timeouts | Traefik has no backend timeout by default; WebSockets are proxied natively |

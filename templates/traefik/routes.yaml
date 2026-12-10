@@ -32,10 +32,12 @@ caseInsensitive (for rate-limited and blocked paths, as nginx matched them).
 {{- $groups = append $groups (dict "name" "account-inactivity-api-ingress" "routes" $mainApi) }}
 {{- end }}
 
-{{- /* matrix-client-ingress: server discovery always comes from Synapse's discovery listener (no static snippet). */}}
+{{- /* matrix-client-ingress: server discovery always comes from Synapse's discovery listener (no static snippet).
+       The rest of /_synapse (admin API and others) is refused at the edge like the nginx guard; /_synapse/client is longer and wins. */}}
 {{- $groups = append $groups (dict "name" "matrix-client-ingress" "routes" (list
   (dict "kind" "prefix" "path" "/_matrix" "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts") "bodyLimit" $matrixBody)
   (dict "kind" "prefix" "path" "/_synapse/client" "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts") "bodyLimit" $matrixBody)
+  (dict "kind" "regex" "path" "/_synapse/" "caseInsensitive" true "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts" "traefik-deny-all") "bodyLimit" "0")
   (dict "kind" "exact" "path" "/.well-known/matrix/server" "service" "matrix-synapse" "port" "discovery" "middlewares" (list "traefik-hsts") "bodyLimit" $matrixBody))) }}
 
 {{- $loginLimit := .Values.matrix.loginRateLimit | default dict }}

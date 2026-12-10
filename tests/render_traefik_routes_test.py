@@ -157,6 +157,16 @@ def assert_route_contract(docs):
     assert "traefik-storybook-auth" in middleware_names(find_route(tdocs, "/storybook-admin/(.*)"))
     assert middleware_names(find_route(tdocs, "identity-suggestions"))[:3] == ["traefik-hsts", "traefik-cors-service", "traefik-ratelimit-public-entry"]
 
+    # /_synapse: only /_synapse/client reaches Synapse; the rest (admin API) is refused, not handed to the SPA.
+    synapse_client = find_route(tdocs, "PathPrefix(`/_synapse/client`)")
+    synapse_deny = find_route(tdocs, "(?i)^/_synapse/`")
+    assert "traefik-deny-all" in middleware_names(synapse_deny)
+    assert synapse_client["priority"] > synapse_deny["priority"] > find_route(tdocs, spa)["priority"]
+
+    # CORS: a literal "*" like nginx; allowCredentials would make Traefik echo any Origin.
+    cors = next(d for d in tdocs if d["metadata"]["name"] == "traefik-cors-service")["spec"]["headers"]
+    assert cors["accessControlAllowOriginList"] == ["*"] and cors["accessControlAllowCredentials"] is False
+
     # Account inactivity gate on every gated API route, never on Keycloak or the SPA.
     gate = next(d for d in tdocs if d["metadata"]["name"] == "traefik-account-inactivity-gate")
     assert gate["spec"]["forwardAuth"]["authRequestHeaders"] == ["Authorization", "Cookie", "X-Tenant-Id", "tenantId"]

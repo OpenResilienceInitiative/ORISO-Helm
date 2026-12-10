@@ -59,7 +59,7 @@ def probes(domain: str, realm: str) -> list[Probe]:
         Probe("matrix client versions", "/_matrix/client/versions", expect=(200,)),
         Probe("matrix server discovery", "/.well-known/matrix/server", expect=(200,)),
         Probe("synapse admin api stays private", "/_synapse/admin/v1/server_version",
-              expect=(200, 403, 404)),
+              expect=(403, 404)),
         Probe("tenant public api", "/service/tenant/public", expect=(200, 401, 403, 404)),
         Probe("userservice cors preflight", "/service/users/data", method="OPTIONS",
               headers=("Origin: https://other.invalid", "Access-Control-Request-Method: PUT",
@@ -114,11 +114,33 @@ def check(probe: Probe, result: Result) -> list[str]:
     return problems
 
 
-def compare(traefik: Result, nginx: Result) -> list[str]:
+# Status pairs that browsers treat alike: permanent redirects (Traefik answers GET with
+# 301, nginx with 308), refusals, and preflight answers (Traefik 200, nginx 204).
+EQUIVALENT_STATUSES = ({301, 308}, {403, 404})
+EQUIVALENT_PREFLIGHT = {200, 204}
+
+
+def same_status(traefik: int, nginx: int, method: str = "GET") -> bool:
+    if traefik == nginx:
+        return True
+    if method == "OPTIONS" and {traefik, nginx} <= EQUIVALENT_PREFLIGHT:
+        return True
+    return any({traefik, nginx} <= pair for pair in EQUIVALENT_STATUSES)
+
+
+def compare(traefik: Result, nginx: Result, probe: Probe | None = None) -> list[str]:
     problems = []
-    if traefik.status != nginx.status:
+    if not same_status(traefik.status, nginx.status, probe.method if probe else "GET"):
         problems.append(f"status traefik={traefik.status} nginx={nginx.status}")
-    for header in COMPARED_HEADERS:
+    headers = COMPARED_HEADERS
+    if 300 <= traefik.status < 400 and 300 <= nginx.status < 400:
+        headers = ("location",)  # headers on a redirect are never used by the browser
+    elif traefik.status >= 400 and nginx.status >= 400:
+        headers = ("www-authenticate",)
+    if traefik.headers.get("access-control-allow-origin") == "*" == nginx.headers.get("access-control-allow-origin"):
+        # With a literal "*" browsers refuse credentials whatever allow-credentials says.
+        headers = tuple(h for h in headers if h != "access-control-allow-credentials")
+    for header in headers:
         left, right = traefik.headers.get(header), nginx.headers.get(header)
         if header == "location" and left and right:
             # Ports differ when one controller is reached through a port-forward.
@@ -143,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         result = run(probe, args.domain, args.traefik, args.traefik_http_port)
         problems = check(probe, result)
         if args.nginx:
-            problems += compare(result, run(probe, args.domain, args.nginx, args.nginx_http_port))
+            problems += compare(result, run(probe, args.domain, args.nginx, args.nginx_http_port), probe)
         failed += bool(problems)
         print(f"{'FAIL' if problems else 'ok  '} {probe.name:38} {result.status}" + "".join(f"\n       {p}" for p in problems))
     print(f"\n{failed} probe(s) failed" if failed else "\nall probes passed")

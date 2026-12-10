@@ -113,8 +113,10 @@ metadata:
     {{- include "oriso.traefik.labels" . | nindent 4 }}
 spec:
   headers:
+    # Literal "*" like nginx. With allowCredentials Traefik would echo any Origin and
+    # allow credentialed cross-site reads, which nginx's "*" never does.
     accessControlAllowOriginList: ["*"]
-    accessControlAllowCredentials: true
+    accessControlAllowCredentials: false
     accessControlAllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
     accessControlAllowHeaders: [Authorization, Content-Type, Cache-Control, Pragma, Expires, X-CSRF-Token, x-csrf-token, X-Requested-With, X-WHITELIST-HEADER, acceptlanguage, accept-language, x-tenant-id, X-Tenant-Id, agencyId]
     accessControlMaxAge: 1728000

@@ -40,10 +40,31 @@ class TraefikCompareTest(unittest.TestCase):
         traefik = result("HTTP/1.1 301 x\r\nLocation: https://h:30443/a\r\nStrict-Transport-Security: max-age=31536000; includeSubDomains\r\n")
         nginx = result("HTTP/1.1 301 x\r\nLocation: https://h:443/a\r\nStrict-Transport-Security: max-age=31536000; includeSubDomains\r\n")
         self.assertEqual(compare_module.compare(traefik, nginx), [])
-        nginx_other = result("HTTP/1.1 308 x\r\nLocation: https://h/a\r\n")
+        nginx_other = result("HTTP/1.1 200 x\r\n")
         problems = compare_module.compare(traefik, nginx_other)
         self.assertTrue(any(p.startswith("status") for p in problems))
         self.assertTrue(any(p.startswith("strict-transport-security") for p in problems))
+        nginx_moved = result("HTTP/1.1 302 x\r\nLocation: https://h/b\r\n")
+        self.assertTrue(any(p.startswith("location") for p in compare_module.compare(traefik, nginx_moved)))
+
+    def test_compare_accepts_equivalent_answers(self):
+        probes = {p.name: p for p in compare_module.probes("dev.example.org", "realm")}
+        # 301 and 308 both redirect permanently; headers on redirects other than Location do not matter.
+        traefik = result("HTTP/1.1 301 x\r\nLocation: https://h/a\r\n")
+        nginx = result("HTTP/1.1 308 x\r\nLocation: https://h/a\r\nAccess-Control-Allow-Origin: *\r\n")
+        self.assertEqual(compare_module.compare(traefik, nginx), [])
+        # Both refuse the Synapse admin API, with different codes and headers.
+        denied = result("HTTP/1.1 403 x\r\nStrict-Transport-Security: max-age=31536000; includeSubDomains\r\n")
+        self.assertEqual(compare_module.compare(denied, result("HTTP/1.1 404 x\r\n")), [])
+        # Preflight: 200 and 204 are alike, and a literal "*" makes allow-credentials irrelevant.
+        preflight = probes["userservice cors preflight"]
+        traefik = result("HTTP/1.1 200 x\r\nAccess-Control-Allow-Origin: *\r\n")
+        nginx = result("HTTP/1.1 204 x\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Credentials: true\r\n")
+        self.assertEqual(compare_module.compare(traefik, nginx, preflight), [])
+        self.assertTrue(compare_module.compare(traefik, nginx))  # 200 vs 204 only for preflights
+        # An echoed origin is not the same as nginx's "*".
+        echoed = result("HTTP/1.1 200 x\r\nAccess-Control-Allow-Origin: https://other.invalid\r\nAccess-Control-Allow-Credentials: true\r\n")
+        self.assertTrue(compare_module.compare(echoed, nginx, preflight))
 
 
 if __name__ == "__main__":
