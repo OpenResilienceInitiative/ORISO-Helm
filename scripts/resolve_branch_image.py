@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import re
 import sys
@@ -47,6 +48,8 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # host/path without tag or digest, lowercase as registries require.
 REPOSITORY = re.compile(r"(?P<host>[a-z0-9.-]+\.[a-z]{2,}(?::[0-9]+)?)/(?P<path>[a-z0-9._/-]+)")
 TIMEOUT_SECONDS = 20
+# Token endpoints the anonymous flow may use besides the registry host itself.
+KNOWN_TOKEN_HOSTS = {"auth.docker.io"}
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 
 
@@ -58,6 +61,26 @@ class RegistryError(Exception):
     """The registry answered in a way that cannot be trusted or used."""
 
 
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow blob redirects without leaking the token or downgrading to HTTP."""
+
+    def __init__(self, allow_http: bool):
+        super().__init__()
+        self.allow_http = allow_http
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        if target.scheme != "https" and not (self.allow_http and target.scheme == "http"):
+            raise RegistryError("registry redirected to a non-HTTPS location")
+        # The bearer token is added as an unredirected header, so urllib does not copy it here.
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RegistryError("registry token endpoint redirected")
+
+
 class HttpRegistry:
     """Registry v2 reads with the anonymous bearer-token flow (GHCR, Docker Hub)."""
 
@@ -65,28 +88,38 @@ class HttpRegistry:
         if not base_url.startswith("https://") and not allow_insecure_for_tests:
             raise ValueError("registry access must use HTTPS")
         self.base_url = base_url.rstrip("/")
+        self.host = urllib.parse.urlsplit(self.base_url).netloc
         self.repository = repository
+        self.allow_http = allow_insecure_for_tests
         self.token: str | None = None
+        self.opener = urllib.request.build_opener(_SafeRedirects(allow_insecure_for_tests))
+        self.token_opener = urllib.request.build_opener(_NoRedirects())
 
-    def _open(self, url: str, accept: str) -> urllib.request.addinfourl:
-        headers = {"Accept": accept}
+    def _open(self, url: str, accept: str):
+        request = urllib.request.Request(url, headers={"Accept": accept})
         if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-        return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT_SECONDS)
+            # Unredirected: never sent to the blob storage host a registry redirects to.
+            request.add_unredirected_header("Authorization", f"Bearer {self.token}")
+        return self.opener.open(request, timeout=TIMEOUT_SECONDS)
 
     def _fetch_token(self, challenge: str) -> None:
         if not challenge.lower().startswith("bearer "):
             raise RegistryError("registry requires an unsupported authentication scheme")
         fields = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
-        realm = fields.pop("realm", "")
-        if not realm.startswith(("https://", self.base_url + "/")):
-            raise RegistryError("registry token endpoint is not HTTPS")
-        fields["scope"] = f"repository:{self.repository}:pull"
-        with urllib.request.urlopen(f"{realm}?{urllib.parse.urlencode(fields)}", timeout=TIMEOUT_SECONDS) as answer:
+        realm = urllib.parse.urlsplit(fields.pop("realm", ""))
+        secure = realm.scheme == "https" or (self.allow_http and realm.scheme == "http")
+        if not secure or realm.netloc not in {self.host} | KNOWN_TOKEN_HOSTS:
+            raise RegistryError("registry named an unexpected token endpoint")
+        query = urllib.parse.parse_qsl(realm.query)
+        query += [(name, value) for name, value in fields.items() if name == "service"]
+        query.append(("scope", f"repository:{self.repository}:pull"))
+        url = urllib.parse.urlunsplit(realm._replace(query=urllib.parse.urlencode(query), fragment=""))
+        with self.token_opener.open(url, timeout=TIMEOUT_SECONDS) as answer:
             payload = json.loads(answer.read(MAX_DOCUMENT_BYTES))
-        self.token = payload.get("token") or payload.get("access_token")
-        if not self.token:
+        token = payload.get("token") or payload.get("access_token") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
             raise RegistryError("registry returned no pull token")
+        self.token = token
 
     def get(self, path: str, accept: str) -> tuple[dict[str, str], bytes]:
         url = f"{self.base_url}/v2/{self.repository}/{path}"
@@ -97,7 +130,7 @@ class HttpRegistry:
             except urllib.error.HTTPError as error:
                 if error.code == 404:
                     raise NotFound(path) from None
-                if error.code == 401 and attempt == 1:
+                if error.code == 401 and attempt == 1 and not self.token:
                     self._fetch_token(error.headers.get("WWW-Authenticate", ""))
                     continue
                 raise RegistryError(f"registry answered HTTP {error.code} for {path}") from None
@@ -116,9 +149,11 @@ def _document(registry, reference: str, accept: str, *, manifest: bool) -> tuple
         raise RegistryError(f"{reference} is larger than expected")
     actual = "sha256:" + hashlib.sha256(body).hexdigest()
     headers = {name.lower(): value for name, value in headers.items()}
-    claimed = headers.get("docker-content-digest", actual if not manifest else "")
-    if DIGEST.fullmatch(reference) and reference != actual:
+    by_digest = bool(DIGEST.fullmatch(reference))
+    if by_digest and reference != actual:
         raise RegistryError(f"{reference} does not match its content")
+    # A tag lookup must name its digest; a digest lookup is already proven above.
+    claimed = headers.get("docker-content-digest", actual if by_digest else "")
     if claimed != actual:
         raise RegistryError(f"{reference} does not match the digest the registry reported")
     try:
@@ -131,18 +166,34 @@ def _document(registry, reference: str, accept: str, *, manifest: bool) -> tuple
     return actual, document, media_type
 
 
+def _mapping(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 def _revisions(registry, reference: str) -> tuple[str, set[str]]:
-    """Return the manifest digest and the revision labels of every runnable platform."""
+    """Return the manifest digest and the revision labels of every runnable platform.
+
+    Only a missing top-level tag raises NotFound. A missing child manifest or
+    config blob behind an existing tag is a broken image, not a pending publish."""
     digest, document, media_type = _document(registry, reference, ACCEPT_MANIFEST, manifest=True)
+    try:
+        return digest, _platform_revisions(registry, reference, document, media_type)
+    except NotFound as missing:
+        raise RegistryError(f"{reference} refers to missing content {missing}") from None
+
+
+def _platform_revisions(registry, reference: str, document: dict, media_type: str) -> set[str]:
     if media_type in INDEX_TYPES:
-        children = [entry for entry in document.get("manifests") or []
-                    if isinstance(entry, dict) and (entry.get("platform") or {}).get("os") not in (None, "unknown")]
+        entries = document.get("manifests")
+        children = [entry for entry in entries if isinstance(entry, dict)
+                    and _mapping(entry.get("platform")).get("os") not in (None, "unknown")
+                    ] if isinstance(entries, list) else []
         if not children:
             raise LookupError(f"{reference} lists no image for a real platform")
         manifests = []
         for child in children:
             child_digest = child.get("digest", "")
-            if not DIGEST.fullmatch(child_digest):
+            if not isinstance(child_digest, str) or not DIGEST.fullmatch(child_digest):
                 raise RegistryError(f"{reference} lists an invalid digest")
             manifests.append(_document(registry, child_digest, ACCEPT_MANIFEST, manifest=True)[1])
     elif media_type in MANIFEST_TYPES:
@@ -152,13 +203,13 @@ def _revisions(registry, reference: str) -> tuple[str, set[str]]:
 
     revisions = set()
     for manifest in manifests:
-        config_digest = (manifest.get("config") or {}).get("digest", "")
-        if not DIGEST.fullmatch(config_digest):
+        config_digest = _mapping(manifest.get("config")).get("digest", "")
+        if not isinstance(config_digest, str) or not DIGEST.fullmatch(config_digest):
             raise RegistryError(f"{reference} has an invalid config digest")
         config = _document(registry, config_digest, "*/*", manifest=False)[1]
-        labels = (config.get("config") or {}).get("Labels") or {}
+        labels = _mapping(_mapping(config.get("config")).get("Labels"))
         revisions.add(str(labels.get(REVISION_LABEL, "")))
-    return digest, revisions
+    return revisions
 
 
 def main(argv: list[str] | None = None,
@@ -194,19 +245,26 @@ def main(argv: list[str] | None = None,
             print(f"Refusing {args.repository}:{immutable_tag}: it was built from {found}, "
                   f"not {args.commit}.", file=sys.stderr)
             return EXIT_WRONG_REVISION
-
-        if args.mutable_tag:
-            try:
-                mutable_digest, mutable_revisions = _revisions(registry, args.mutable_tag)
-            except (NotFound, LookupError):
-                mutable_digest, mutable_revisions = "", {"<missing>"}
-            if mutable_digest != digest:
-                print(f"Note: {args.repository}:{args.mutable_tag} points at "
-                      f"{', '.join(sorted(mutable_revisions))}, not the branch HEAD {args.commit}. "
-                      f"Pinning the HEAD image instead (Helm #183).", file=sys.stderr)
-    except (RegistryError, OSError, ValueError) as error:
+    except (RegistryError, OSError, ValueError, http.client.HTTPException) as error:
         print(f"Could not verify {args.repository}: {error}", file=sys.stderr)
         return EXIT_REGISTRY
+
+    if args.mutable_tag:
+        # Informational only: the HEAD image is already verified and is what gets printed.
+        try:
+            mutable_digest, mutable_revisions = _revisions(registry, args.mutable_tag)
+            described = ", ".join(sorted(revision or "<no revision label>" for revision in mutable_revisions))
+        except (NotFound, LookupError):
+            mutable_digest, described = "", "no usable image"
+        except (RegistryError, OSError, ValueError, http.client.HTTPException) as error:
+            mutable_digest, described = None, f"an unreadable image ({error})"
+        if mutable_digest is None or mutable_digest != digest:
+            if mutable_digest and mutable_revisions == {args.commit}:
+                detail = f"points at a different build of the same commit {args.commit}"
+            else:
+                detail = f"points at {described}, not the branch HEAD {args.commit}"
+            print(f"Note: {args.repository}:{args.mutable_tag} {detail}. "
+                  f"Pinning the verified HEAD image (Helm #183).", file=sys.stderr)
 
     print(f"{args.repository}@{digest}")
     return 0

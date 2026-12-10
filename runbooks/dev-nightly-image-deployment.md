@@ -66,24 +66,41 @@ The per-service scripts under `/root/deploy-script` resolve the mutable `:dev` t
 
 | Exit | Meaning | Deploy script action |
 |---|---|---|
-| 0 | Pinned image printed | Run `kubectl set image` with exactly that output |
-| 3 | The HEAD image is not published yet | Skip this service; the next run retries |
-| 4 | The image names another commit, or has no runnable platform | Stop and investigate |
-| 5 | Registry or network failure | Stop; nothing was deployed |
+| 0 | Pinned image printed | Run `kubectl set image` with exactly that output, then read it back |
+| 3 | The HEAD image is not published yet | Log it and exit 0, so the launcher records no failure; the next nightly run retries |
+| 4 | The image names another commit, or has no runnable platform | Exit non-zero and investigate |
+| 5 | Registry, network or content failure, including a tag whose platform images are missing | Exit non-zero; nothing was deployed |
 | 2 | Wrong arguments | Fix the script |
 
-With `--mutable-tag dev`, it also reports on stderr when the mutable tag points elsewhere. That report is informational; the pinned output is still the HEAD image.
+With `--mutable-tag dev`, it also reports on stderr when the mutable tag points elsewhere or cannot be read. That report never changes the result; the printed image is still the verified HEAD image.
 
-Example for AgencyService. Change only the repository, the image name and the Deployment per service:
+Example for AgencyService. Change only the repository, the image name, the Deployment and the container per service:
 
 ```bash
+#!/usr/bin/env bash
+set -euo pipefail
+deployment=agencyservice
+container=agencyservice
 head=$(git ls-remote https://github.com/OpenResilienceInitiative/ORISO-AgencyService refs/heads/dev | cut -f1)
 [[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "Could not read the dev HEAD" >&2; exit 1; }
+
+status=0
 image=$(python3 /opt/oriso/helm/scripts/resolve_branch_image.py \
-  ghcr.io/openresilienceinitiative/oriso-agencyservice "$head" --mutable-tag dev) || exit $?
-kubectl --namespace caritas set image deployment/agencyservice agencyservice="$image"
-kubectl --namespace caritas rollout status deployment/agencyservice --timeout=300s
+  ghcr.io/openresilienceinitiative/oriso-agencyservice "$head" --mutable-tag dev) || status=$?
+if (( status == 3 )); then
+  echo "SKIP $deployment: image for $head not published yet" >&2
+  exit 0
+fi
+(( status == 0 )) || exit "$status"
+
+kubectl --namespace caritas set image "deployment/$deployment" "$container=$image"
+kubectl --namespace caritas rollout status "deployment/$deployment" --timeout=300s
+running=$(kubectl --namespace caritas get "deployment/$deployment" \
+  -o "jsonpath={.spec.template.spec.containers[?(@.name==\"$container\")].image}")
+[[ $running == "$image" ]] || { echo "Deployment runs $running, expected $image" >&2; exit 1; }
 ```
+
+A skipped service exits 0, so the launcher still reports the other services normally. UserService is the exception: TenantService needs the new UserService endpoint, so `deploy-userservice-dev.sh` should exit non-zero on a skip. The launcher then withholds TenantService, as it does when UserService fails.
 
 Use the reviewed checkout path that holds the other Helm scripts on the host in place of `/opt/oriso/helm`. The resolver needs Python 3 and anonymous HTTPS read access to GHCR; the ORISO images are public. Element Call keeps its stricter provenance check in [element-call-dev-provenance.md](element-call-dev-provenance.md).
 

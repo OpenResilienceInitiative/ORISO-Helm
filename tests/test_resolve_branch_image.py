@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import threading
 import unittest
+import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -173,10 +174,77 @@ class ResolveBranchImageTest(unittest.TestCase):
         self.assertEqual(registry.requests, [])
 
 
+class ResolverFailureModesTest(unittest.TestCase):
+    def test_unreadable_mutable_tag_does_not_block_the_verified_head(self):
+        registry = FakeRegistry()
+        head = registry.add_image("sha-a827f2c", HEAD)
+        registry.manifests["dev"] = (INDEX, b"not json")
+        status, out, err = run(registry, REPOSITORY, HEAD, "--mutable-tag", "dev")
+        self.assertEqual((status, out), (0, f"{REPOSITORY}@{head}\n"), err)
+        self.assertIn("unreadable", err)
+
+    def test_rebuild_of_the_same_commit_is_described_as_such(self):
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", HEAD)
+        registry.add_image("dev", HEAD, platforms=("amd64",))
+        status, _, err = run(registry, REPOSITORY, HEAD, "--mutable-tag", "dev")
+        self.assertEqual(status, 0, err)
+        self.assertIn("different build of the same commit", err)
+
+    def test_missing_child_behind_an_existing_tag_is_broken_not_pending(self):
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", HEAD)
+        _, body = registry.manifests["sha-a827f2c"]
+        del registry.manifests[json.loads(body)["manifests"][0]["digest"]]
+        status, _, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, resolver.EXIT_REGISTRY, err)
+
+    def test_child_fetched_by_digest_needs_no_digest_header(self):
+        registry = FakeRegistry()
+        head = registry.add_image("sha-a827f2c", HEAD)
+        original = registry.get
+
+        def without_header(path, accept):
+            headers, data = original(path, accept)
+            if path.startswith("manifests/sha256:"):
+                headers = {"Content-Type": headers["Content-Type"]}
+            return headers, data
+        registry.get = without_header
+        status, out, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual((status, out), (0, f"{REPOSITORY}@{head}\n"), err)
+
+    def test_malformed_registry_json_exits_with_registry_failure(self):
+        registry = FakeRegistry()
+        body = json.dumps({"mediaType": INDEX, "manifests": [{"platform": "linux/amd64"}, 7]}).encode()
+        registry.manifests["sha-a827f2c"] = (INDEX, body)
+        status, _, err = run(registry, REPOSITORY, HEAD)
+        self.assertEqual(status, resolver.EXIT_WRONG_REVISION, err)
+        self.assertNotIn("Traceback", err)
+
+
+class BlobHostHandler(http.server.BaseHTTPRequestHandler):
+    """Stands in for the separate storage host a registry redirects blobs to."""
+
+    registry = None
+    authorizations = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        BlobHostHandler.authorizations.append(self.headers.get("Authorization"))
+        headers, body = self.registry.get(self.path.lstrip("/"), "*/*")
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+
 class AnonymousTokenHandler(http.server.BaseHTTPRequestHandler):
     """Minimal registry that demands an anonymous bearer token, like GHCR."""
 
     registry = None
+    blob_host = None
+    realm_host = None
 
     def log_message(self, *args):
         pass
@@ -189,12 +257,17 @@ class AnonymousTokenHandler(http.server.BaseHTTPRequestHandler):
             return
         if self.headers.get("Authorization") != "Bearer anonymous-pull":
             self.send_response(401)
-            realm = f"http://{self.headers['Host']}/token"
+            realm = f"http://{self.realm_host or self.headers['Host']}/token"
             self.send_header("WWW-Authenticate",
                              f'Bearer realm="{realm}",service="test",scope="repository:x:pull"')
             self.end_headers()
             return
         prefix = "/v2/openresilienceinitiative/oriso-agencyservice/"
+        if self.blob_host and self.path.startswith(prefix + "blobs/"):
+            self.send_response(307)
+            self.send_header("Location", f"{self.blob_host}/{self.path[len(prefix):]}")
+            self.end_headers()
+            return
         try:
             headers, body = self.registry.get(self.path[len(prefix):], self.headers.get("Accept"))
         except resolver.NotFound:
@@ -233,6 +306,38 @@ class HttpRegistryTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             status = resolver.main([REPOSITORY, OLDER], registry_factory=self.factory)
         self.assertEqual(status, resolver.EXIT_NOT_PUBLISHED)
+
+    def test_token_is_not_sent_to_the_blob_redirect_host(self):
+        blobs = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BlobHostHandler)
+        threading.Thread(target=blobs.serve_forever, daemon=True).start()
+        self.addCleanup(blobs.server_close)
+        self.addCleanup(blobs.shutdown)
+        BlobHostHandler.registry, BlobHostHandler.authorizations = self.registry, []
+        AnonymousTokenHandler.blob_host = f"http://127.0.0.1:{blobs.server_address[1]}"
+        self.addCleanup(setattr, AnonymousTokenHandler, "blob_host", None)
+        head = self.registry.add_image("sha-a827f2c", HEAD)
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            status = resolver.main([REPOSITORY, HEAD], registry_factory=self.factory)
+        self.assertEqual((status, out.getvalue()), (0, f"{REPOSITORY}@{head}\n"))
+        self.assertTrue(BlobHostHandler.authorizations)
+        self.assertEqual(set(BlobHostHandler.authorizations), {None})
+
+    def test_foreign_token_endpoint_is_refused(self):
+        AnonymousTokenHandler.realm_host = "198.51.100.7"
+        self.addCleanup(setattr, AnonymousTokenHandler, "realm_host", None)
+        self.registry.add_image("sha-a827f2c", HEAD)
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            status = resolver.main([REPOSITORY, HEAD], registry_factory=self.factory)
+        self.assertEqual(status, resolver.EXIT_REGISTRY)
+        self.assertIn("unexpected token endpoint", err.getvalue())
+
+    def test_redirect_to_plain_http_is_refused(self):
+        handler = resolver._SafeRedirects(allow_http=False)
+        request = urllib.request.Request("https://ghcr.io/v2/x/blobs/sha256:" + "a" * 64)
+        with self.assertRaises(resolver.RegistryError):
+            handler.redirect_request(request, None, 307, "", {}, "http://storage.example/blob")
 
     def test_plain_http_is_refused_outside_tests(self):
         with self.assertRaises(ValueError):
