@@ -80,6 +80,11 @@ signoz:
   # Operators use the internal Service over a loopback port-forward (ORISO-Helm#304).
   orisoIngress:
     enabled: false
+    # The browser-metrics route (webVitals, inherited from Dev) goes through the
+    # gateway instead of a snippet (ORISO-Helm#536). On the first deploy, prepare
+    # the gateway before switching: docs/signoz-ingress-route-gateway.md.
+    prepareRouteGateway: true
+    useRouteGateway: true
   otelCollector:
     additionalEnvs:
       ORISO_DEPLOYMENT_ENVIRONMENT: "pre-dev"
@@ -93,6 +98,27 @@ signozCollector:
 storybook:
   # The two Pre-Dev Storybooks are deployed outside the chart (predev-sync).
   enabled: false
+
+# Ingress hardening (ORISO-Helm#536, Frank's decision of 10 Dec 2026). Pre-Dev
+# runs the chart's bundled controller (the external one exists only on Dev).
+# Final state: no snippet annotations, Secrets readable only in the release
+# namespace. The chart refuses to reach it from the current cluster-wide
+# controller in one upgrade. On the first deploy, add --set overrides per stage
+# and verify each rollout (docs/ingress-controller-scope.md,
+# docs/ingress-snippet-shutdown.md, docs/signoz-ingress-route-gateway.md):
+#   1. nginxController.keepBothRbacScopes=true, disableSnippetAnnotations=false,
+#      signoz.orisoIngress.useRouteGateway=false,
+#      matrix.routeServerDiscoveryViaSynapse=false
+#   2. keepBothRbacScopes=true, disableSnippetAnnotations=false
+#   3. keepBothRbacScopes=true
+#   4. no overrides
+# Ingresses deployed outside the chart (predev-sync Storybook) must carry no
+# snippet before stage 3 and must live in the release namespace.
+nginxController:
+  # Standard Permissions-Policy header and HTTP 429 instead of snippets.
+  useStandardRoutePolicies: true
+  scopeToReleaseNamespace: true
+  disableSnippetAnnotations: true
 
 # Spring profile: Pre-Dev runs "prod" today. Dev runs "dev" (verbose errors, dev
 # wiring). Pre-Dev is reachable from the internet, so switching to "dev" is a team
@@ -135,6 +161,9 @@ userService:
 matrix:
   synapseServerName: "predev.oriso.org"
   matrixServerName: "predev.oriso.org"
+  # /.well-known/matrix/server from the Synapse discovery listener instead of a
+  # server-snippet (ORISO-Helm#536). Verify port 8802 before the route switch.
+  routeServerDiscoveryViaSynapse: true
 matrixrtcAuth:
   membershipReaderUserId: "@matrixrtc-auth:predev.oriso.org"
 

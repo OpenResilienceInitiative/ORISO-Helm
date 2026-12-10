@@ -54,6 +54,10 @@ signoz:
     argocdSyncHook: true
   orisoIngress:
     enabled: false
+    # Public SigNoz routes, once opted in, use the gateway instead of snippets
+    # (ORISO-Helm#536). Nothing renders while every SigNoz route is off.
+    prepareRouteGateway: true
+    useRouteGateway: true
   orisoObservability:
     enabled: false
   signoz:
@@ -118,3 +122,20 @@ userService:
 # once per installation and never change it. Set matrix.synapseServerName,
 # matrix.matrixServerName, global.matrix.matrixServerName and
 # matrixrtcAuth.membershipReaderUserId (@matrixrtc-auth:<matrix host>).
+
+# Ingress hardening (ORISO-Helm#536, Frank's decision of 10 Dec 2026) for the
+# bundled controller. Final state: no snippet annotations, Secrets readable only
+# in the release namespace. A fresh install applies it directly. An existing
+# cluster-wide controller must be staged (docs/ingress-controller-scope.md,
+# docs/ingress-snippet-shutdown.md); Argo CD renders offline, so the chart's
+# live guards do not run there and the operator applies the stages.
+nginxController:
+  # Standard Permissions-Policy header and HTTP 429 instead of snippets.
+  useStandardRoutePolicies: true
+  scopeToReleaseNamespace: true
+  disableSnippetAnnotations: true
+
+matrix:
+  # /.well-known/matrix/server from the Synapse discovery listener instead of a
+  # server-snippet. On an existing install, verify port 8802 before this switch.
+  routeServerDiscoveryViaSynapse: true
