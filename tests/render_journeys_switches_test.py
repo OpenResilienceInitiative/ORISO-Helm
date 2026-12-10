@@ -7,7 +7,7 @@ Two runtime switches turn Reisen on:
 
 Both were set by hand on Dev and were lost when the chart re-rendered the Admin
 (Reisen visible on Dev on 2026-11-24, gone by 2026-12-07). Declaring them here keeps
-Dev on across deploys. Off by default; on for Dev only. Pre-Dev is rendered on top
+Dev on across deploys. On by default; Pre-Dev and Prod explicitly opt out. Pre-Dev is rendered on top
 of values-dev.yaml, as it is deployed, and keeps both off until Frank decides.
 """
 
@@ -56,8 +56,8 @@ def switches(*overlays: str) -> tuple[str, str]:
     return admin, userservice
 
 
-def test_switches_are_off_by_default() -> None:
-    assert switches() == ("false", "false")
+def test_switches_are_on_by_default() -> None:
+    assert switches() == ("true", "true")
 
 
 def test_switches_are_on_for_dev() -> None:
@@ -93,10 +93,10 @@ def test_admin_rolls_when_the_switch_changes() -> None:
 
 
 if __name__ == "__main__":
-    test_switches_are_off_by_default()
+    test_switches_are_on_by_default()
     test_switches_are_on_for_dev()
     test_pre_dev_keeps_switches_off_despite_dev_overlay()
     test_prod_keeps_switches_off()
     test_userservice_reads_the_switch_from_its_configmap()
     test_admin_rolls_when_the_switch_changes()
-    print("PASS: Reisen switches are declared, off by default and on for Dev only")
+    print("PASS: Reisen switches default on; Pre-Dev and Prod explicitly opt out")
