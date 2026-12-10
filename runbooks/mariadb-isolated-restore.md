@@ -55,19 +55,27 @@ retention job (OpenResilienceInitiative/ORISO-UserService#1880) has deleted sinc
 
 1. Restore the appointment encryption master key Secret first
    ([appointment-encryption-master-key.md](appointment-encryption-master-key.md)): same name,
-   same `master-key` and `master-key-id` as when the dump was written.
+   same `master-key` and `master-key-id` as when the dump was written. Backups taken
+   during master-key rotation may need both key pairs: follow the mixed-ID restore
+   instructions in that runbook and check stored IDs before starting UserService.
 2. Keep UserService scaled to 0 while the schemas are imported, and keep ingress closed.
 3. Check `userService.appointmentRetention.dryRun` for the environment. While it is `true` (the
    chart default until the Dev dry run is accepted), the start-up run only counts and deletes
-   nothing: past rows from the dump stay readable. Start UserService only once the dry-run counts
-   for this environment have been accepted and the dry run is switched off there. Do not switch it
-   off just for the restore. If acceptance is still pending, keep UserService at 0 and ingress
-   closed, and finish the dry-run review first.
+   nothing: past rows from the dump stay readable. If accepted counts are missing, keep
+   ingress closed and block all other application traffic to UserService, keep `dryRun: true`,
+   and start one UserService replica to obtain the start-up per-table counts. Record the
+   `Appointment retention (start-up)` log marked `dry run`, then scale UserService back to 0.
+   Obtain approval of those counts and enable real retention in the persistent environment
+   values before proceeding. Do not switch dry run off merely to complete a restore.
+   If acceptance is pending, leave UserService at 0 and traffic blocked. If counts were
+   already accepted, proceed with the approved non-dry-run configuration.
 4. Start UserService. Its start-up run of the appointment retention deletes the rows that are past
    their period **before** the pod reports ready, so no request sees them. Every replica runs it
    before it reports ready, so no scaling down is needed.
 5. Check the UserService log for one line `Appointment retention (start-up): … per table {…}`.
-   It names counts only and must not say `dry run`.
+   It names counts only and must not say `dry run`. This check applies to the final
+   deletion-enabled startup, not the preliminary dry-run review. Restore traffic only
+   after retention has completed, readiness passes and the restore checks are accepted.
 
 ## Record acceptance
 

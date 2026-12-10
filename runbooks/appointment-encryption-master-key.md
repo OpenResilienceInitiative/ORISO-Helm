@@ -25,6 +25,17 @@ backups.
   done
   ```
 
+  Also check the dedicated Secret by name: namespace-wide checks can miss
+  grants scoped through RBAC `resourceNames`.
+
+  ```bash
+  ACCOUNT='replace-with-user-or-system:serviceaccount:namespace:name'
+  for verb in get list watch; do
+    kubectl auth can-i "$verb" secrets/userservice-appointment-key \
+      -n "$NAMESPACE" --as="$ACCOUNT"
+  done
+  ```
+
   Every answer must be `no`. Do not grant any of these verbs to support or CI accounts.
 - Secrets must be encrypted at rest in the cluster's datastore (ADR-042 §4). On
   k3s check `k3s secrets-encrypt status` on a server node: `Encryption Status:
@@ -129,10 +140,18 @@ the id above.
 
 1. Restore the Secret from the key backup **before** UserService starts
    (same name, same `master-key` and `master-key-id`).
+   A dump taken during master-key rotation can contain data keys under both IDs.
+   Inspect `appointment_data_key.master_key_id` after importing the database,
+   while UserService remains stopped. For a mixed-ID dump, restore the new key
+   and ID as `master-key` / `master-key-id`, and the old key and ID as
+   `previous-master-key` / `previous-master-key-id`, from their separate backups.
+   Keep encryption enabled and ensure every stored ID has its matching key before
+   starting UserService. If any key is missing, stop the restore; do not generate
+   a replacement or disable encryption.
 2. Restore the database (see `mariadb-isolated-restore.md`).
 3. Start UserService. If it stops with "Appointment data keys do not open with
    the configured master key" or "…wrapped by a master key that is not configured",
-   the Secret belongs to another environment or another key id.
+   stop and verify all key IDs and key backups; a mixed-ID dump may need both pairs.
 
 ## Rotation
 
