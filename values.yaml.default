@@ -399,6 +399,8 @@ admin:
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-admin"
   imageVersion: "dev"
+  # Reisen editor; pairs with userService.erstantwort below.
+  journeysEnabled: true
 # MongoDB
 online-counseling-mongodb:
   # Size container requests and limits in the environment overlay.
@@ -747,6 +749,10 @@ userService:
   # have been deployed together and the operator has verified tenant origins.
   groupAppointmentMail:
     enabled: "false"
+  # ADR-036 decision 42: the first reply comes from the journey's on-board steps
+  # (v2, ORISO-Admin#1737).
+  erstantwort:
+    journeyFirstReplyEnabled: true
   # UserService#1845: tenant ids (comma-separated) that may hold digital group
   # appointments with an encrypted room and call. Empty keeps them off; add a
   # tenant only after the live call test proves that revoking access cuts the call.
