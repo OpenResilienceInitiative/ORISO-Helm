@@ -218,6 +218,13 @@ global:
       requireCheckScript: false
 
 matrix:
+  # Upgrade guard for calls. From v1.164.0 (element-hq/synapse#20257) the
+  # MSC4140 delayed-event endpoints require an access token. matrix-js-sdk
+  # 39.2.0 to 41.6.x (Element Call uses 39.4.0) restarts the call's delayed
+  # leave event without one, so the participant drops out about 1 s after
+  # joining. Before going above 1.163.x, move Element Call to matrix-js-sdk
+  # >= 41.7.0, keep the Frontend off 39.2.0-41.6.x, and keep one two-person
+  # call joined for more than 60 s.
   image: "matrixdotorg/synapse:v1.158.0"
   # Synapse container resources. Synapse is a single Python process; CFS
   # throttling at the limit delays every client request, including the
@@ -392,6 +399,8 @@ admin:
   replicas: 1
   imageName: "ghcr.io/openresilienceinitiative/oriso-admin"
   imageVersion: "dev"
+  # Reisen editor; pairs with userService.erstantwort below.
+  journeysEnabled: true
 # MongoDB
 online-counseling-mongodb:
   # Size container requests and limits in the environment overlay.
@@ -488,6 +497,19 @@ matrixrtcAuth:
     livekitApiKeyKey: "livekit-api-key"
     livekitApiSecretKey: "livekit-api-secret"
     redisUrlKey: "redis-url"
+  # Token gateway request limit on /livekit/jwt. Empty keeps the gateway's own
+  # default: 120 requests per 60 s. Each gateway pod counts in memory per
+  # connecting address, and that address is an ingress controller pod, not the
+  # person (browsers reach it through ingress-nginx; ORISO hands backends no
+  # client IP). So everyone behind one controller pod shares one bucket in each
+  # gateway pod, and a call join costs two requests: with one of each, about
+  # 60 joins per minute get 429. The platform ceiling is maxRequests x gateway
+  # replicas x controller pods. Raise it here as a stopgap; per-person counting
+  # belongs in ORISO-Livekit. Each request makes about five Synapse requests,
+  # so size it against Synapse capacity (matrix.resources).
+  rateLimit:
+    windowMs: ""
+    maxRequests: ""
   # The dev branch tracks the dev tag; release branches pin these by digest
   # because they are the LiveKit authorization boundary.
   gateway:
@@ -731,6 +753,10 @@ userService:
   # have been deployed together and the operator has verified tenant origins.
   groupAppointmentMail:
     enabled: "false"
+  # ADR-036 decision 42: the first reply comes from the journey's on-board steps
+  # (v2, ORISO-Admin#1737).
+  erstantwort:
+    journeyFirstReplyEnabled: true
   # UserService#1845: tenant ids (comma-separated) that may hold digital group
   # appointments with an encrypted room and call. Empty keeps them off; add a
   # tenant only after the live call test proves that revoking access cuts the call.

@@ -86,7 +86,11 @@ tenantService:
 consultingTypeService:
   springProfilesActive: "prod"
   liquibaseContexts: "prod"
+admin:
+  journeysEnabled: false
 userService:
+  erstantwort:
+    journeyFirstReplyEnabled: false
   springProfilesActive: "prod"
   # Set global.emailBrandingName and global.emailLegalOrganisationName in the
   # operator's installation values; this generic overlay assumes neither.
