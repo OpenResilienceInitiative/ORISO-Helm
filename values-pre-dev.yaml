@@ -107,7 +107,13 @@ consultingTypeService:
   # tests/render_release_toggle_overrides_test.py: the e-mail notification
   # switch (Frontend#1979) is QA'd on Dev only; Pre-Dev keeps what MongoDB stores.
   releaseToggleOverrides: ""
+# Reisen stay off on Pre-Dev until their rollout there is decided (ORISO-Admin#1737);
+# values-dev.yaml turns both switches on for Dev only.
+admin:
+  journeysEnabled: false
 userService:
+  erstantwort:
+    journeyFirstReplyEnabled: false
   springProfilesActive: "prod"
   # tests/render_pending_mail_locale_optin_test.py requires the unreviewed-locale
   # gate to stay closed in every environment except Dev.

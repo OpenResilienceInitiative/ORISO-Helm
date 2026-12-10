@@ -292,6 +292,10 @@ userService:
   # Dev mailbox QA explicitly exercises all seven App mail languages. This is
   # not human language approval and must not be copied to production values.
   emailAllowUnreviewedLocales: true
+  # Reisen on Dev (ORISO-Admin#1737): pairs with admin.journeysEnabled. Was set by
+  # hand on the cluster before and lost on a re-render; declared here so it stays.
+  erstantwort:
+    journeyFirstReplyEnabled: true
 
   # ADR-018 Global Support Access stays off here. Release 1 is exercised on Pre-Dev only; dev is
   # the stable QA environment and must not gain a new privileged access path ahead of it.
@@ -406,6 +410,11 @@ mediaScanner:
     - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     - "audio/webm"
     - "video/webm"
+
+# Reisen editor in Funktionszugriff on Dev (ORISO-Admin#1737). Was set by hand on the
+# cluster and lost when the chart re-rendered the Admin; declared here so it stays.
+admin:
+  journeysEnabled: true
 
 livekit:
   # Helm#627: advertise only the public interface and use one UDP port. eth0 is

@@ -719,6 +719,11 @@ spec:
                 configMapKeyRef:
                   key: GROUP_APPOINTMENT_MAIL_ENABLED
                   name: userservice-configmap-env
+            - name: ERSTANTWORT_JOURNEYFIRSTREPLY_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  key: ERSTANTWORT_JOURNEYFIRSTREPLY_ENABLED
+                  name: userservice-configmap-env
             - name: CALENDAR_GROUPS_MATRIX_IDENTITY_TENANTS
               valueFrom:
                 configMapKeyRef:
