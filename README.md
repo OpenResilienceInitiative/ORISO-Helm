@@ -154,7 +154,11 @@ helm upgrade --install caritas ./ -n caritas --create-namespace \
 
 Overlays only change *test friction* and per-environment wiring. **Encryption is
 never toggled** — there is no dev "encryption off" mode by design (see
-`docs/infrastructure-report-2026-07.md` §7).
+`docs/infrastructure-report-2026-07.md` §7). The one exception is the appointment
+field encryption of ADR-042 (`userService.appointmentEncryption.enabled`): a one-way
+rollout gate that stays off only until the environment's master key Secret and its
+backup exist, and is never switched off afterwards
+([runbook](runbooks/appointment-encryption-master-key.md)).
 
 ### Move ingress header and rate-status snippets to controller settings
 
