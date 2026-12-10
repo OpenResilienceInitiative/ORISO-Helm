@@ -160,6 +160,9 @@ never toggled** — there is no dev "encryption off" mode by design (see
 
 Every container, including init containers and Jobs, gets CPU and memory
 requests and a memory limit from the chart. Your values file needs no entry.
+One exception: the optional SigNoz PostgreSQL (`signoz.postgresql.enabled`, off
+in every overlay) has no default; set `signoz.postgresql.resources` if you
+enable it.
 
 | Workloads | Defaults live in |
 |---|---|
