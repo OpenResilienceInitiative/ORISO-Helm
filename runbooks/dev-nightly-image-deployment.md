@@ -67,10 +67,12 @@ The per-service scripts under `/root/deploy-script` resolve the mutable `:dev` t
 | Exit | Meaning | Deploy script action |
 |---|---|---|
 | 0 | Pinned image printed | Run `kubectl set image` with exactly that output, then read it back |
-| 3 | The HEAD image is not published yet | Log it and exit 0, so the launcher records no failure; the next nightly run retries |
+| 3 | The HEAD image was still not published after `--wait-seconds` | Log it and exit 0, so the launcher records no failure; the next nightly run retries |
 | 4 | The image names another commit, or has no runnable platform | Exit non-zero and investigate |
 | 5 | Registry, network or content failure, including a tag whose platform images are missing | Exit non-zero; nothing was deployed |
 | 2 | Wrong arguments | Fix the script |
+
+`--wait-seconds 900` follows Frank's decision of 10 December: when a merge lands just before the nightly run, the script re-checks every minute for up to 15 minutes before it skips the service. The launcher allows each service script 22 minutes, enough for that wait plus the 5-minute rollout check. Services run in parallel inside a wave, so one late image delays its wave by at most that long.
 
 With `--mutable-tag dev`, it also reports on stderr when the mutable tag points elsewhere or cannot be read. That report never changes the result; the printed image is still the verified HEAD image.
 
@@ -86,9 +88,10 @@ head=$(git ls-remote https://github.com/OpenResilienceInitiative/ORISO-AgencySer
 
 status=0
 image=$(python3 /opt/oriso/helm/scripts/resolve_branch_image.py \
-  ghcr.io/openresilienceinitiative/oriso-agencyservice "$head" --mutable-tag dev) || status=$?
+  ghcr.io/openresilienceinitiative/oriso-agencyservice "$head" --mutable-tag dev \
+  --wait-seconds 900) || status=$?
 if (( status == 3 )); then
-  echo "SKIP $deployment: image for $head not published yet" >&2
+  echo "SKIP $deployment: image for $head not published after 15 min" >&2
   exit 0
 fi
 (( status == 0 )) || exit "$status"

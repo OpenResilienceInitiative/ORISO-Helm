@@ -12,6 +12,10 @@ checks the body against its digest, and requires every runnable platform's
 If the image for that commit is missing or names another commit, it prints
 nothing and exits non-zero, so the calling deploy stops before `kubectl`.
 
+With --wait-seconds, a missing HEAD image is re-checked every 60 s until the
+limit; only then does it exit 3 (Frank, 10 Dec: wait about 15 minutes, then
+skip the service and log it).
+
 Exit codes: 0 pinned, 2 usage, 3 not published yet, 4 wrong or missing
 revision, 5 registry or network failure.
 """
@@ -24,12 +28,15 @@ import http.client
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Callable
 
 EXIT_NOT_PUBLISHED = 3
+POLL_SECONDS = 60
+MAX_WAIT_SECONDS = 3600
 EXIT_WRONG_REVISION = 4
 EXIT_REGISTRY = 5
 
@@ -212,12 +219,26 @@ def _platform_revisions(registry, reference: str, document: dict, media_type: st
     return revisions
 
 
+def _wait_seconds(value: str) -> int:
+    try:
+        seconds = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a whole number of seconds") from None
+    if not 0 <= seconds <= MAX_WAIT_SECONDS:
+        raise argparse.ArgumentTypeError(f"must be between 0 and {MAX_WAIT_SECONDS}")
+    return seconds
+
+
 def main(argv: list[str] | None = None,
-         registry_factory: Callable[[str, str], object] = registry_for) -> int:
+         registry_factory: Callable[[str, str], object] = registry_for,
+         sleep: Callable[[float], None] = time.sleep,
+         monotonic: Callable[[], float] = time.monotonic) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("repository", help="image repository without tag, e.g. ghcr.io/org/oriso-agencyservice")
     parser.add_argument("commit", help="full 40-character branch HEAD commit the deploy must run")
     parser.add_argument("--mutable-tag", help="branch tag (dev, pre-dev) to compare and report; never deployed")
+    parser.add_argument("--wait-seconds", type=_wait_seconds, default=0,
+                        help="while the HEAD image is missing, re-check every 60 s for up to this long (max 3600)")
     args = parser.parse_args(argv)
 
     repository = REPOSITORY.fullmatch(args.repository)
@@ -230,16 +251,26 @@ def main(argv: list[str] | None = None,
 
     registry = registry_factory(repository["host"], repository["path"])
     immutable_tag = f"sha-{args.commit[:7]}"
+    deadline = monotonic() + args.wait_seconds
     try:
-        try:
-            digest, revisions = _revisions(registry, immutable_tag)
-        except NotFound:
-            print(f"No image for {args.commit} yet: {args.repository}:{immutable_tag} is missing. "
-                  "Wait for its publish to finish; nothing was deployed.", file=sys.stderr)
-            return EXIT_NOT_PUBLISHED
-        except LookupError as error:
-            print(f"Refusing {args.repository}:{immutable_tag}: {error}.", file=sys.stderr)
-            return EXIT_WRONG_REVISION
+        while True:
+            try:
+                digest, revisions = _revisions(registry, immutable_tag)
+                break
+            except NotFound:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    waited = f" after waiting {args.wait_seconds} s" if args.wait_seconds else ""
+                    print(f"No image for {args.commit}{waited}: {args.repository}:{immutable_tag} is missing. "
+                          "Its publish has not finished; nothing was deployed.", file=sys.stderr)
+                    return EXIT_NOT_PUBLISHED
+                pause = min(POLL_SECONDS, remaining)
+                print(f"{args.repository}:{immutable_tag} not published yet; waiting "
+                      f"{pause:.0f} s ({remaining:.0f} s left).", file=sys.stderr)
+                sleep(pause)
+            except LookupError as error:
+                print(f"Refusing {args.repository}:{immutable_tag}: {error}.", file=sys.stderr)
+                return EXIT_WRONG_REVISION
         if revisions != {args.commit}:
             found = ", ".join(sorted(revision or "<no revision label>" for revision in revisions))
             print(f"Refusing {args.repository}:{immutable_tag}: it was built from {found}, "

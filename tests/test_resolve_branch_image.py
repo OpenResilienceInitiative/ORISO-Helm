@@ -10,6 +10,7 @@ import http.server
 import importlib.util
 import io
 import json
+import re
 from pathlib import Path
 import threading
 import unittest
@@ -220,6 +221,86 @@ class ResolverFailureModesTest(unittest.TestCase):
         status, _, err = run(registry, REPOSITORY, HEAD)
         self.assertEqual(status, resolver.EXIT_WRONG_REVISION, err)
         self.assertNotIn("Traceback", err)
+
+
+class FakeClock:
+    """Records sleeps and advances a monotonic clock instead of waiting."""
+
+    def __init__(self, on_sleep=None):
+        self.now = 1000.0
+        self.sleeps = []
+        self.on_sleep = on_sleep
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+        if self.on_sleep:
+            self.on_sleep(len(self.sleeps))
+
+
+def run_waiting(registry, clock, *argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        status = resolver.main(list(argv), registry_factory=lambda host, repository: registry,
+                               sleep=clock.sleep, monotonic=clock.monotonic)
+    return status, out.getvalue(), err.getvalue()
+
+
+class WaitForPublishTest(unittest.TestCase):
+    """Frank's decision on #183 (10 Dec): wait up to about 15 minutes, then skip."""
+
+    def test_no_wait_by_default(self):
+        clock = FakeClock()
+        status, _, _ = run_waiting(FakeRegistry(), clock, REPOSITORY, HEAD)
+        self.assertEqual((status, clock.sleeps), (resolver.EXIT_NOT_PUBLISHED, []))
+
+    def test_image_published_while_waiting_is_pinned(self):
+        registry = FakeRegistry()
+        published = {}
+
+        def publish(count):
+            if count == 2:
+                published["digest"] = registry.add_image("sha-a827f2c", HEAD)
+        clock = FakeClock(publish)
+        status, out, err = run_waiting(registry, clock, REPOSITORY, HEAD, "--wait-seconds", "900")
+        self.assertEqual((status, out), (0, f"{REPOSITORY}@{published['digest']}\n"), err)
+        self.assertEqual(clock.sleeps, [60, 60])
+        self.assertIn("waiting", err)
+
+    def test_gives_up_after_the_wait_and_exits_not_published(self):
+        clock = FakeClock()
+        status, out, err = run_waiting(FakeRegistry(), clock, REPOSITORY, HEAD, "--wait-seconds", "900")
+        self.assertEqual((status, out), (resolver.EXIT_NOT_PUBLISHED, ""))
+        self.assertEqual(sum(clock.sleeps), 900)
+        self.assertTrue(all(0 < seconds <= 60 for seconds in clock.sleeps))
+        self.assertIn("after waiting 900 s", err)
+
+    def test_only_a_missing_image_is_waited_for(self):
+        registry = FakeRegistry()
+        registry.add_image("sha-a827f2c", OLDER)
+        clock = FakeClock()
+        status, _, _ = run_waiting(registry, clock, REPOSITORY, HEAD, "--wait-seconds", "900")
+        self.assertEqual((status, clock.sleeps), (resolver.EXIT_WRONG_REVISION, []))
+
+    def test_nightly_launcher_allows_the_wait_plus_a_rollout(self):
+        # Runbook: --wait-seconds 900, then kubectl rollout status --timeout=300s.
+        launcher = (ROOT / "scripts" / "oriso-dev-deploy-all").read_text(encoding="utf-8")
+        minutes = re.search(r'timeout (\d+)m "\$script"', launcher)
+        self.assertIsNotNone(minutes)
+        runbook = (ROOT / "runbooks" / "dev-nightly-image-deployment.md").read_text(encoding="utf-8")
+        self.assertIn("--wait-seconds 900", runbook)
+        self.assertGreaterEqual(int(minutes.group(1)) * 60, 900 + 300 + 60)
+
+    def test_wait_must_be_bounded(self):
+        for value in ("-1", "3601", "soon"):
+            with self.subTest(value=value), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    resolver.main([REPOSITORY, HEAD, "--wait-seconds", value],
+                                  registry_factory=lambda host, repository: FakeRegistry())
+                self.assertEqual(raised.exception.code, 2)
 
 
 class BlobHostHandler(http.server.BaseHTTPRequestHandler):
