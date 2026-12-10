@@ -118,3 +118,19 @@ userService:
 # once per installation and never change it. Set matrix.synapseServerName,
 # matrix.matrixServerName, global.matrix.matrixServerName and
 # matrixrtcAuth.membershipReaderUserId (@matrixrtc-auth:<matrix host>).
+
+# Synapse CPU (call performance B7). The chart default limit of 500m is half a
+# core, however fast the node is. On Dev the same limit CFS-throttled Synapse
+# (2026-11-21: 1,737 s throttled against 1,337 s used); /livekit/jwt/sfu/get
+# timed out behind it and calls ended with "Call service unavailable (503)".
+# Dev runs 500m/1500m since then (values-dev.yaml). Every call join makes about
+# a dozen Synapse requests and each participant refreshes its call membership
+# every 4 s, so production needs the same headroom. Memory stays at the default.
+matrix:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 1500m
+      memory: 1Gi
