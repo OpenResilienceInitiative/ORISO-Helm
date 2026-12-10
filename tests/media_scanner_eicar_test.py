@@ -1,0 +1,469 @@
+#!/usr/bin/env python3
+"""Real EICAR proof for the Dev media scanner (ORISO-Helm#672, ADR-019).
+
+The render guards (`render_media_scanner*_test.py`) prove what the chart
+writes. They cannot prove that the written pipeline actually stops a virus:
+every earlier test mocked ClamAV. This test runs the pipeline for real, with
+the files the Dev overlay deploys:
+
+  * the matrix-content-scanner and ClamAV images, by the digests that
+    `values-dev.yaml` renders,
+  * `config.yaml` and `scan.py` exactly as the chart renders them for Dev
+    (only the homeserver URL points at a local stand-in for Synapse),
+  * the same users, read-only root filesystem and arguments as the pod.
+
+Then it asks the scanner for files the way the Frontend does
+(`src/services/mediaContentScanner.ts`): POST `download_encrypted` with a bearer
+token, so the scanner fetches over authenticated media. One difference: the
+Frontend seals the request body for the scanner's public key; this test sends
+the same `file` object unsealed, which the scanner accepts as well. Checks:
+
+  1. A clean PDF and a clean DOCX are released unchanged.
+  2. A DOCX carrying the EICAR test string is blocked with
+     MCS_MEDIA_NOT_CLEAN, and ClamAV (not the MIME allowlist) is what found it.
+  3. With ClamAV stopped, a clean file is blocked (fail-closed).
+  4. That outage verdict is not cached: once ClamAV is back, the same clean
+     file is released.
+
+Needs Docker. It never contacts a cluster. A missing Docker fails when
+ORISO_REQUIRE_MEDIA_SCANNER_DOCKER=1 (as in CI) instead of passing silently.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import yaml  # noqa: E402
+
+from render_media_scanner_test import (  # noqa: E402
+    CHART_DIR,
+    build_minimal_chart,
+    get,
+    render,
+)
+
+DEV_VALUES = os.path.join(CHART_DIR, "values-dev.yaml")
+SERVER_NAME = "scanner-test.invalid"
+MOCK_HOMESERVER_PORT = 8008
+CLAMD_READY_SECONDS = 240
+SCANNER_READY_SECONDS = 90
+
+# The EICAR anti-virus test string, assembled at run time so this file is not
+# itself flagged by a developer's virus scanner. It is harmless by design.
+EICAR = (
+    "X5O!P%@AP[4\\PZX54(P^)7CC)7}$"
+    + "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+).encode("ascii")
+
+MOCK_HOMESERVER = r'''
+import http.server, os, sys
+ROOT = "/media"
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if not self.path.startswith("/_matrix/client/v1/media/download/"):
+            self.send_response(404)
+            self.end_headers()
+            return
+        media_id = self.path.rstrip("/").rsplit("/", 1)[-1]
+        path = os.path.join(ROOT, os.path.basename(media_id))
+        if "/download/" not in self.path or not os.path.isfile(path):
+            self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"errcode":"M_NOT_FOUND"}')
+            return
+        with open(path, "rb") as handle:
+            body = handle.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+'''
+
+CLAMD_PING = r'''
+import socket, sys
+try:
+    with socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3) as s:
+        s.sendall(b"zPING\0")
+        sys.exit(0 if s.recv(16).startswith(b"PONG") else 1)
+except OSError:
+    sys.exit(1)
+'''
+
+
+def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
+
+
+def docker_available() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    return docker("info", check=False).returncode == 0
+
+
+def b64_unpadded(data: bytes, urlsafe: bool = False) -> str:
+    encoded = base64.urlsafe_b64encode(data) if urlsafe else base64.b64encode(data)
+    return encoded.decode("ascii").rstrip("=")
+
+
+def encrypt_attachment(plaintext: bytes, media_id: str) -> tuple[bytes, dict]:
+    """Matrix v2 attachment encryption (AES-256-CTR), as the Frontend sends it."""
+    key = os.urandom(32)
+    iv = os.urandom(8) + b"\0" * 8
+    ciphertext = subprocess.run(
+        ["openssl", "enc", "-aes-256-ctr", "-nosalt", "-K", key.hex(), "-iv", iv.hex()],
+        input=plaintext,
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert len(ciphertext) == len(plaintext)
+    file_info = {
+        "v": "v2",
+        "url": "mxc://%s/%s" % (SERVER_NAME, media_id),
+        "key": {
+            "kty": "oct",
+            "alg": "A256CTR",
+            "ext": True,
+            "k": b64_unpadded(key, urlsafe=True),
+            "key_ops": ["encrypt", "decrypt"],
+        },
+        "iv": b64_unpadded(iv),
+        "hashes": {"sha256": b64_unpadded(hashlib.sha256(ciphertext).digest())},
+    }
+    return ciphertext, file_info
+
+
+def minimal_pdf() -> bytes:
+    return (
+        b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+        b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+        b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n"
+        b"trailer<</Root 1 0 R>>\n%%EOF\n"
+    )
+
+
+def minimal_docx(extra: dict[str, bytes] | None = None) -> bytes:
+    """A small Word file; `extra` adds parts, e.g. an embedded EICAR payload."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/word/document.xml" ContentType="application/'
+            'vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            "</Types>",
+        )
+        archive.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/'
+            '2006/relationships/officeDocument" Target="word/document.xml"/>'
+            "</Relationships>",
+        )
+        archive.writestr(
+            "word/document.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Hallo</w:t></w:r></w:p></w:body></w:document>",
+        )
+        for name, data in (extra or {}).items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def container_spec(deployment: dict, name: str) -> dict:
+    containers = deployment["spec"]["template"]["spec"]["containers"]
+    return next(container for container in containers if container["name"] == name)
+
+
+class ScannerStack:
+    """The Dev scanner pod, rebuilt from the rendered chart with plain Docker."""
+
+    def __init__(self, workdir: str, documents: list[dict]) -> None:
+        self.workdir = workdir
+        self.suffix = uuid.uuid4().hex[:8]
+        self.netns = "mcs-netns-" + self.suffix
+        self.clamav = "mcs-clamav-" + self.suffix
+        self.scanner = "mcs-scanner-" + self.suffix
+        self.port = free_port()
+
+        configmap = get(documents, "ConfigMap", "media-scanner-config")
+        deployment = get(documents, "Deployment", "media-scanner")
+        self.scanner_spec = container_spec(deployment, "content-scanner")
+        self.clamav_spec = container_spec(deployment, "clamav")
+        self.clamav_port = self.clamav_spec["ports"][0]["containerPort"]
+
+        config = yaml.safe_load(configmap["data"]["config.yaml"])
+        # The only deviation from Dev: a local stand-in answers for Synapse.
+        config["download"]["base_homeserver_url"] = "http://127.0.0.1:%d" % MOCK_HOMESERVER_PORT
+        self.allowed_mimetypes = config["scan"]["allowed_mimetypes"]
+
+        self.config_dir = self._dir("config")
+        self.scripts_dir = self._dir("scripts")
+        self.crypto_dir = self._dir("crypto")
+        self.media_dir = self._dir("media")
+        self.mock_dir = self._dir("mock")
+        self._write(self.config_dir, "config.yaml", yaml.safe_dump(config), 0o444)
+        self._write(self.scripts_dir, "scan.py", configmap["data"]["scan.py"], 0o555)
+        self._write(self.scripts_dir, "ai-check.py", configmap["data"]["ai-check.py"], 0o555)
+        # Same shape as the Dev Secret: base64 text of 32 random bytes.
+        self._write(self.crypto_dir, "request-secret", base64.b64encode(os.urandom(32)).decode(), 0o444)
+        self._write(self.mock_dir, "homeserver.py", MOCK_HOMESERVER, 0o444)
+        self._write(self.mock_dir, "clamd_ping.py", CLAMD_PING, 0o444)
+
+    def _dir(self, name: str) -> str:
+        path = os.path.join(self.workdir, name)
+        os.makedirs(path)
+        os.chmod(path, 0o755)
+        return path
+
+    @staticmethod
+    def _write(directory: str, name: str, body: str, mode: int) -> None:
+        path = os.path.join(directory, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        os.chmod(path, mode)
+
+    def add_media(self, media_id: str, data: bytes) -> None:
+        path = os.path.join(self.media_dir, media_id)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        os.chmod(path, 0o444)
+
+    # -- lifecycle -------------------------------------------------------
+
+    def start(self) -> None:
+        image = self.scanner_spec["image"]
+        # Network namespace owner, also serving the stand-in homeserver.
+        docker(
+            "run", "-d", "--name", self.netns,
+            "-p", "127.0.0.1:%d:8080" % self.port,
+            "--user", "1000:1000",
+            "-v", "%s:/mock:ro" % self.mock_dir,
+            "-v", "%s:/media:ro" % self.media_dir,
+            "--entrypoint", "python",
+            image, "/mock/homeserver.py", str(MOCK_HOMESERVER_PORT),
+        )
+        self.start_clamav()
+        self.wait_for_clamd()
+
+        command = ["run", "-d", "--name", self.scanner, "--network", "container:" + self.netns]
+        context = self.scanner_spec["securityContext"]
+        if context.get("readOnlyRootFilesystem"):
+            command.append("--read-only")
+        command += [
+            "--user", "1000:1000",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--tmpfs", "/tmp/mcs:uid=1000,gid=1000,mode=0700",
+            "-v", "%s:/config:ro" % self.config_dir,
+            "-v", "%s:/scripts:ro" % self.scripts_dir,
+            "-v", "%s:/crypto:ro" % self.crypto_dir,
+        ]
+        # Kubernetes `command` replaces the image ENTRYPOINT and `args` its
+        # CMD; Docker's `--entrypoint` takes one word, the rest follows the image.
+        pod_command = self.scanner_spec.get("command")
+        if pod_command:
+            command += ["--entrypoint", pod_command[0], image, *pod_command[1:]]
+        else:
+            command.append(image)
+        command += self.scanner_spec.get("args", [])
+        docker(*command)
+        self.wait_for_scanner()
+
+    def start_clamav(self) -> None:
+        context = self.clamav_spec["securityContext"]
+        docker(
+            "run", "-d", "--name", self.clamav,
+            "--network", "container:" + self.netns,
+            "--user", "%d:%d" % (context["runAsUser"], context["runAsGroup"]),
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--entrypoint", self.clamav_spec["command"][0],
+            self.clamav_spec["image"],
+        )
+
+    def stop_clamav(self) -> None:
+        docker("rm", "-f", self.clamav)
+
+    def clamd_answers(self) -> bool:
+        result = docker(
+            "exec", self.netns, "python", "/mock/clamd_ping.py", str(self.clamav_port),
+            check=False,
+        )
+        return result.returncode == 0
+
+    def wait_for_clamd(self) -> None:
+        deadline = time.monotonic() + CLAMD_READY_SECONDS
+        while time.monotonic() < deadline:
+            if self.clamd_answers():
+                return
+            time.sleep(3)
+        raise AssertionError("clamd did not answer within %ds:\n%s" % (
+            CLAMD_READY_SECONDS, self.logs(self.clamav)))
+
+    def wait_for_scanner(self) -> None:
+        url = "http://127.0.0.1:%d/_matrix/media_proxy/unstable/public_key" % self.port
+        deadline = time.monotonic() + SCANNER_READY_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(url, timeout=5) as response:
+                    if response.status == 200:
+                        return
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(2)
+        raise AssertionError("scanner did not become ready:\n%s" % self.logs(self.scanner))
+
+    def logs(self, name: str) -> str:
+        result = docker("logs", name, check=False)
+        return (result.stdout + result.stderr)[-4000:]
+
+    def stop(self) -> None:
+        for name in (self.scanner, self.clamav, self.netns):
+            docker("rm", "-f", name, check=False)
+
+    # -- requests --------------------------------------------------------
+
+    def download_encrypted(self, file_info: dict) -> tuple[int, bytes]:
+        request = urllib.request.Request(
+            "http://127.0.0.1:%d/_matrix/media_proxy/unstable/download_encrypted" % self.port,
+            data=json.dumps({"file": file_info}).encode("utf-8"),
+            # Like the Frontend: a bearer token makes the scanner fetch over
+            # the authenticated media route (/_matrix/client/v1/media/...).
+            headers={"Content-Type": "application/json", "Authorization": "Bearer scanner-test"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+
+def put_encrypted(stack: ScannerStack, plaintext: bytes) -> dict:
+    media_id = uuid.uuid4().hex
+    ciphertext, file_info = encrypt_attachment(plaintext, media_id)
+    stack.add_media(media_id, ciphertext)
+    return file_info
+
+
+def assert_released(stack: ScannerStack, plaintext: bytes, label: str) -> dict:
+    file_info = put_encrypted(stack, plaintext)
+    status, body = stack.download_encrypted(file_info)
+    assert status == 200, "%s was not released (%d): %r\n%s" % (
+        label, status, body[:300], stack.logs(stack.scanner))
+    # The encrypted route returns the ciphertext the client then decrypts.
+    assert hashlib.sha256(body).digest() == base64.b64decode(
+        file_info["hashes"]["sha256"] + "=="), "%s came back altered" % label
+    return file_info
+
+
+def assert_blocked(stack: ScannerStack, file_info: dict, label: str) -> dict:
+    status, body = stack.download_encrypted(file_info)
+    assert status == 403, "%s was not blocked (%d): %r" % (label, status, body[:300])
+    payload = json.loads(body)
+    assert payload.get("reason") == "MCS_MEDIA_NOT_CLEAN", (
+        "%s blocked for the wrong reason: %r" % (label, payload))
+    return payload
+
+
+def run(stack: ScannerStack) -> None:
+    for mimetype in (
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ):
+        assert mimetype in stack.allowed_mimetypes, (
+            "Dev allowlist no longer contains %s; update this test with it" % mimetype)
+
+    # 1. Clean files pass.
+    assert_released(stack, minimal_pdf(), "clean PDF")
+    assert_released(stack, minimal_docx(), "clean DOCX")
+    print("ok: clean PDF and DOCX are released")
+
+    # 2. EICAR inside an allowed type: ClamAV, not the allowlist, must stop it.
+    infected = put_encrypted(stack, minimal_docx({"word/media/eicar.com": EICAR}))
+    assert_blocked(stack, infected, "EICAR DOCX")
+    logs = stack.logs(stack.scanner)
+    assert "FOUND" in logs and "Eicar" in logs, (
+        "the EICAR file was blocked, but not by ClamAV:\n%s" % logs)
+    assert "not allowed" not in logs, "the MIME allowlist blocked the EICAR DOCX:\n%s" % logs
+    print("ok: EICAR DOCX is blocked by ClamAV (MCS_MEDIA_NOT_CLEAN)")
+
+    # 3. ClamAV unreachable: a clean file is blocked, never released unscanned.
+    stack.stop_clamav()
+    outage_file = put_encrypted(stack, minimal_pdf() + b"%" + uuid.uuid4().hex.encode() + b"\n")
+    assert_blocked(stack, outage_file, "clean PDF during a ClamAV outage")
+    assert "clamd unreachable" in stack.logs(stack.scanner), (
+        "the outage block did not come from the fail-closed scan script")
+    print("ok: with ClamAV down a clean file is blocked (fail-closed)")
+
+    # 4. The outage verdict (exit 2) is not cached.
+    stack.start_clamav()
+    stack.wait_for_clamd()
+    status, body = stack.download_encrypted(outage_file)
+    assert status == 200, (
+        "the clean file stayed blocked after ClamAV recovered (%d): %r" % (status, body[:300]))
+    print("ok: after ClamAV recovers the same clean file is released (outage not cached)")
+
+
+def main() -> int:
+    if not docker_available():
+        message = "Docker is not available; the real EICAR proof did not run"
+        if os.environ.get("ORISO_REQUIRE_MEDIA_SCANNER_DOCKER") == "1":
+            print("FAIL: " + message, file=sys.stderr)
+            return 1
+        print("SKIP: " + message)
+        return 0
+    if shutil.which("openssl") is None:
+        print("FAIL: openssl is required to encrypt the test attachments", file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory() as temporary:
+        chart = os.path.join(temporary, "chart")
+        build_minimal_chart(chart)
+        documents = render(chart, DEV_VALUES)
+        workdir = os.path.join(temporary, "stack")
+        os.makedirs(workdir)
+        stack = ScannerStack(workdir, documents)
+        try:
+            stack.start()
+            run(stack)
+        finally:
+            stack.stop()
+    print("media scanner EICAR proof passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

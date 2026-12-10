@@ -141,6 +141,18 @@ def assert_clamav_runs_unprivileged(deployment: dict) -> None:
     )
 
 
+def assert_scanner_entrypoint_replaced(deployment: dict) -> None:
+    # The pinned image's ENTRYPOINT ends in `-c /data/config.yaml`; `args`
+    # alone append a second `-c`, argparse opens the missing /data file and the
+    # scanner never starts (ORISO-Helm#672). The command must replace it.
+    containers = deployment["spec"]["template"]["spec"]["containers"]
+    scanner = next(container for container in containers if container["name"] == "content-scanner")
+    assert scanner.get("command") == ["python", "-m", "matrix_content_scanner.mcs"], (
+        "content-scanner must replace the image entrypoint, or it reads /data/config.yaml"
+    )
+    assert scanner["args"] == ["-c", "/config/config.yaml"]
+
+
 def assert_secrets_by_reference(documents: list[dict], deployment: dict) -> None:
     # The chart must never materialise a secret of its own from values.
     for document in documents:
@@ -156,6 +168,7 @@ def assert_clamav_only(chart: str) -> None:
     deployment = get(documents, "Deployment", "media-scanner")
     assert_images_pinned(deployment)
     assert_clamav_runs_unprivileged(deployment)
+    assert_scanner_entrypoint_replaced(deployment)
     assert_secrets_by_reference(documents, deployment)
 
     config_map = get(documents, "ConfigMap", "media-scanner-config")

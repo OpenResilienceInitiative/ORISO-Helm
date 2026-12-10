@@ -33,6 +33,12 @@ spec:
         - name: content-scanner
           image: {{ .Values.mediaScanner.image | quote }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
+          # The image's ENTRYPOINT already ends in `-c /data/config.yaml`, and
+          # Kubernetes `args` only append to it. argparse opens every `-c` it
+          # sees, so the missing /data file crashed the scanner on start and
+          # every download failed closed (ORISO-Helm#672). Replace the whole
+          # entrypoint instead.
+          command: ["python", "-m", "matrix_content_scanner.mcs"]
           args: ["-c", "/config/config.yaml"]
           ports:
             - containerPort: 8080
