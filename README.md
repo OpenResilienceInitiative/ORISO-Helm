@@ -167,6 +167,8 @@ requests and a memory limit from the chart. Your values file needs no entry.
 | Keycloak, MariaDB, MongoDB, RabbitMQ, Redis | `charts/<name>/values.yaml` |
 | SigNoz, ClickHouse, ZooKeeper, collector, migrator | `charts/signoz/values.yaml` (lines marked `ORISO (Helm #701)`) |
 | Jobs and init containers | `oriso.resourceDefaults` in `templates/_helpers.tpl` by kind of work, override with `jobResources.<class>` |
+| SigNoz provisioning Job and browser-vitals CronJob | `pythonScript` class default, but override with `signoz.orisoObservability.resources` (not `jobResources`) |
+| MongoDB create-users Job and its init container | `charts/mongodb/values.yaml`, override with `online-counseling-mongodb.jobResources` |
 
 To override, set the workload's key in `values.yaml` or an overlay. Overrides
 deep-merge: setting only `limits.memory` keeps the default requests, and
