@@ -128,11 +128,24 @@ class LivekitRtcRenderTest(unittest.TestCase):
         self.assertEqual(config["debug_handler"], {"port": 6060})
 
     def test_default_image_is_1_13_11_pinned_by_digest(self):
-        # Helm#289: keep the readable release tag (Helm#300) and add the OCI index
-        # digest the registry returned for v1.13.11, so the tag cannot move under us.
-        image = livekit_image(render())
-        self.assertEqual(image, "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20")
-        self.assertRegex(image, r"^[^@\s]+:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$")
+        # Helm#289 supersedes Helm#300's tag-only pin: keep the readable release tag
+        # and add the OCI index digest the registry returned for v1.13.11.
+        expected = "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"
+        self.assertEqual(livekit_image(render()), expected)
+        for overlay in ("values-dev.yaml", "values-pre-dev.yaml", "values-prod.yaml"):
+            with self.subTest(overlay=overlay):
+                self.assertEqual(livekit_image(render("-f", os.path.join(CHART_DIR, overlay))), expected)
+
+    def test_image_without_digest_is_refused(self):
+        for image in ("docker.io/livekit/livekit-server:v1.13.11",
+                      "docker.io/livekit/livekit-server:v1.13.11@sha256:abc",
+                      "docker.io/livekit/livekit-server@sha256:" + "A" * 64):
+            with self.subTest(image=image):
+                result = helm("--set-string", f"livekit.image={image}")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("livekit.image must be pinned by digest", result.stderr)
+        digest_only = "docker.io/livekit/livekit-server@sha256:" + "0" * 64
+        self.assertEqual(livekit_image(render("--set-string", f"livekit.image={digest_only}")), digest_only)
 
 
 if __name__ == "__main__":

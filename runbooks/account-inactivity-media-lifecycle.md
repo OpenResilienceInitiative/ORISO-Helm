@@ -156,11 +156,32 @@ codes, never original URIs, headers, request bodies, or SDK exception payloads.
 Any additional external proxy must also suppress token-bearing URLs; verify this
 in deployment acceptance, including controller error logs.
 
-The default image is `docker.io/livekit/livekit-server:v1.13.11` since Helm#627
-(index `sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20`).
-Since Helm#289 the chart pins it as `v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20`. The tag stays for
-readability; Kubernetes pulls by the digest. On 2026-12-10 the Docker Hub registry
-still returned this index digest for `v1.13.11`.
+The default image is LiveKit `v1.13.11` since Helm#627. Since Helm#289 the chart
+pins it by digest and refuses a LiveKit image without one:
+
+```text
+docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
+```
+
+The tag stays for readability (the reason for the tag-only decision in Helm#300);
+the kubelet pulls by the digest. This supersedes Helm#300's tag-only pin. On
+2026-12-10 Docker Hub still returned this OCI index digest for `v1.13.11`.
+
+**Rollout impact.** The image string changes, so the first `helm upgrade` after
+Helm#289 restarts LiveKit once even though the image bytes are the same. With one
+replica, `Recreate` and host networking, ongoing calls drop for about a minute.
+Upgrade outside call hours. The SigNoz preflight in `scripts/check_helm_workload_images.py`
+compares kept images by exact string, so apply this LiveKit change on its own
+first; otherwise it reports `Deployment/livekit` as changed. A `helm rollback` to a
+revision from before Helm#289 restores the tag-only reference.
+
+To bump LiveKit, read the new tag's digest from the registry and change both
+parts together:
+
+```bash
+skopeo inspect --raw docker://docker.io/livekit/livekit-server:vX.Y.Z | sha256sum
+```
+
 On 2026-12-06 it was started locally with all rendered lifecycle CLI flags; it
 accepted them and reported ICE/TCP 7881 and ICE/UDP 7882, as v1.13.5 did.
 
