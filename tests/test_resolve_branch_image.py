@@ -2,7 +2,7 @@
 
 Two merges seconds apart once left the mutable `:pre-dev` tag on the older
 image, and the deploy pinned that older digest. The resolver must pin the
-immutable `sha-<commit>` image, prove its revision label is the expected
+per-commit `sha-<commit>` image, prove its revision label is the expected
 commit, and fail loudly when that image is missing."""
 
 import hashlib
@@ -219,8 +219,25 @@ class ResolverFailureModesTest(unittest.TestCase):
         body = json.dumps({"mediaType": INDEX, "manifests": [{"platform": "linux/amd64"}, 7]}).encode()
         registry.manifests["sha-a827f2c"] = (INDEX, body)
         status, _, err = run(registry, REPOSITORY, HEAD)
-        self.assertEqual(status, resolver.EXIT_WRONG_REVISION, err)
+        # A corrupt index is a content failure (5), not a wrong commit (4).
+        self.assertEqual(status, resolver.EXIT_REGISTRY, err)
         self.assertNotIn("Traceback", err)
+
+    def test_non_string_media_type_or_deep_json_is_a_registry_failure(self):
+        for body in (json.dumps({"mediaType": {"a": 1}}).encode(), b"[" * 100000 + b"]" * 100000):
+            with self.subTest(body=body[:20]):
+                registry = FakeRegistry()
+                registry.manifests["sha-a827f2c"] = (INDEX, body)
+                status, _, err = run(registry, REPOSITORY, HEAD)
+                self.assertEqual(status, resolver.EXIT_REGISTRY, err)
+
+    def test_malformed_mutable_tag_never_blocks_the_verified_head(self):
+        registry = FakeRegistry()
+        head = registry.add_image("sha-a827f2c", HEAD)
+        registry.manifests["dev"] = (INDEX, json.dumps({"mediaType": ["x"]}).encode())
+        status, out, err = run(registry, REPOSITORY, HEAD, "--mutable-tag", "dev")
+        self.assertEqual((status, out), (0, f"{REPOSITORY}@{head}\n"), err)
+        self.assertIn("unreadable", err)
 
 
 class FakeClock:
@@ -325,6 +342,20 @@ class WaitForPublishTest(unittest.TestCase):
         status, _, _ = run_waiting(registry, clock, REPOSITORY, HEAD, "--wait-seconds", "120")
         self.assertEqual((status, sum(clock.sleeps)), (resolver.EXIT_REGISTRY, 120))
 
+    def test_registry_error_on_the_last_check_of_a_missing_image_is_a_skip(self):
+        registry = FakeRegistry()
+        original = registry.get
+
+        def missing_then_down(path, accept):
+            if clock.now - 1000.0 >= 120:
+                raise resolver.TransientRegistryError("registry answered HTTP 503")
+            return original(path, accept)
+        registry.get = missing_then_down
+        clock = FakeClock()
+        status, _, err = run_waiting(registry, clock, REPOSITORY, HEAD, "--wait-seconds", "120")
+        self.assertEqual(status, resolver.EXIT_NOT_PUBLISHED, err)
+        self.assertIn("still running, failed or never ran", err)
+
     def test_wait_must_be_bounded(self):
         for value in ("-1", "3601", "soon"):
             with self.subTest(value=value), redirect_stderr(io.StringIO()):
@@ -358,6 +389,7 @@ class AnonymousTokenHandler(http.server.BaseHTTPRequestHandler):
     blob_host = None
     realm_host = None
     token = "anonymous-pull"
+    token_status = 200
     issued = 0
 
     def log_message(self, *args):
@@ -365,8 +397,10 @@ class AnonymousTokenHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/token?"):
-            self.send_response(200)
+            self.send_response(self.token_status)
             self.end_headers()
+            if self.token_status != 200:
+                return
             AnonymousTokenHandler.issued += 1
             self.wfile.write(json.dumps({"token": self.token}).encode())
             return
@@ -447,6 +481,18 @@ class HttpRegistryTest(unittest.TestCase):
             status = resolver.main([REPOSITORY, HEAD], registry_factory=self.factory)
         self.assertEqual(status, resolver.EXIT_REGISTRY)
         self.assertIn("unexpected token endpoint", err.getvalue())
+
+    def test_forbidden_token_is_a_failure_not_a_wait(self):
+        # GHCR answers 403 on the token endpoint for a missing or private package.
+        AnonymousTokenHandler.token_status = 403
+        self.addCleanup(setattr, AnonymousTokenHandler, "token_status", 200)
+        clock = FakeClock()
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            status = resolver.main([REPOSITORY, HEAD, "--wait-seconds", "900"], registry_factory=self.factory,
+                                   sleep=clock.sleep, monotonic=clock.monotonic)
+        self.assertEqual((status, clock.sleeps), (resolver.EXIT_REGISTRY, []), err.getvalue())
+        self.assertIn("HTTP 403 for the pull token", err.getvalue())
 
     def test_redirect_to_plain_http_is_refused(self):
         handler = resolver._SafeRedirects(allow_http=False)

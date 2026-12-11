@@ -5,9 +5,10 @@ Helm #183: deploy scripts resolved the mutable branch tag (`:dev`, `:pre-dev`)
 and pinned whatever digest it named. Two publishes seconds apart once left
 that tag on the older image, and the deploy reported success with old code.
 
-This resolver ignores the mutable tag for the decision. It reads the immutable
-`sha-<first 7 of commit>` tag that every service publish already pushes,
-checks the body against its digest, and requires every runnable platform's
+This resolver ignores the mutable tag for the decision. It reads the per-commit
+`sha-<first 7 of commit>` tag that every service publish already pushes (a
+rebuild of the same commit moves it, so it is pinned by digest here), checks
+the body against its digest, and requires every runnable platform's
 `org.opencontainers.image.revision` label to equal the full expected commit.
 If the image for that commit is missing or names another commit, it prints
 nothing and exits non-zero, so the calling deploy stops before `kubectl`.
@@ -72,6 +73,16 @@ class TransientRegistryError(RegistryError):
     """Rate limit, server error or expired access: worth retrying while waiting."""
 
 
+class NoRunnablePlatform(Exception):
+    """A well-formed index lists only attestation or unknown-platform entries."""
+
+
+def _http_failure(error: urllib.error.HTTPError, what: str) -> RegistryError:
+    if error.code in (401, 408, 429) or error.code >= 500:
+        return TransientRegistryError(f"registry answered HTTP {error.code} for {what}")
+    return RegistryError(f"registry answered HTTP {error.code} for {what}")
+
+
 class _SafeRedirects(urllib.request.HTTPRedirectHandler):
     """Follow blob redirects without leaking the token or downgrading to HTTP."""
 
@@ -125,8 +136,14 @@ class HttpRegistry:
         query += [(name, value) for name, value in fields.items() if name == "service"]
         query.append(("scope", f"repository:{self.repository}:pull"))
         url = urllib.parse.urlunsplit(realm._replace(query=urllib.parse.urlencode(query), fragment=""))
-        with self.token_opener.open(url, timeout=TIMEOUT_SECONDS) as answer:
-            payload = json.loads(answer.read(MAX_DOCUMENT_BYTES))
+        try:
+            with self.token_opener.open(url, timeout=TIMEOUT_SECONDS) as answer:
+                payload = json.loads(answer.read(MAX_DOCUMENT_BYTES))
+        except urllib.error.HTTPError as error:
+            # 403/404 here means a missing or private package: not worth waiting for.
+            raise _http_failure(error, "the pull token") from None
+        except (ValueError, RecursionError):
+            raise RegistryError("registry token endpoint did not answer with JSON") from None
         token = payload.get("token") or payload.get("access_token") if isinstance(payload, dict) else None
         if not isinstance(token, str) or not token:
             raise RegistryError("registry returned no pull token")
@@ -146,9 +163,7 @@ class HttpRegistry:
                     self.token = None
                     self._fetch_token(error.headers.get("WWW-Authenticate", ""))
                     continue
-                if error.code in (401, 408, 429) or error.code >= 500:
-                    raise TransientRegistryError(f"registry answered HTTP {error.code} for {path}") from None
-                raise RegistryError(f"registry answered HTTP {error.code} for {path}") from None
+                raise _http_failure(error, path) from None
         raise RegistryError(f"registry refused {path}")
 
 
@@ -173,11 +188,13 @@ def _document(registry, reference: str, accept: str, *, manifest: bool) -> tuple
         raise RegistryError(f"{reference} does not match the digest the registry reported")
     try:
         document = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise RegistryError(f"{reference} is not JSON") from None
     if not isinstance(document, dict):
         raise RegistryError(f"{reference} is not a JSON object")
     media_type = document.get("mediaType") or headers.get("content-type", "").split(";")[0].strip()
+    if not isinstance(media_type, str):
+        raise RegistryError(f"{reference} has an invalid media type")
     return actual, document, media_type
 
 
@@ -200,11 +217,13 @@ def _revisions(registry, reference: str) -> tuple[str, set[str]]:
 def _platform_revisions(registry, reference: str, document: dict, media_type: str) -> set[str]:
     if media_type in INDEX_TYPES:
         entries = document.get("manifests")
-        children = [entry for entry in entries if isinstance(entry, dict)
-                    and _mapping(entry.get("platform")).get("os") not in (None, "unknown")
-                    ] if isinstance(entries, list) else []
+        if not isinstance(entries, list) or not all(
+                isinstance(entry, dict) and isinstance(entry.get("platform", {}), dict) for entry in entries):
+            raise RegistryError(f"{reference} is not a valid image index")
+        children = [entry for entry in entries
+                    if entry.get("platform", {}).get("os") not in (None, "unknown")]
         if not children:
-            raise LookupError(f"{reference} lists no image for a real platform")
+            raise NoRunnablePlatform(f"{reference} lists no image for a real platform")
         manifests = []
         for child in children:
             child_digest = child.get("digest", "")
@@ -241,7 +260,8 @@ def main(argv: list[str] | None = None,
          registry_factory: Callable[[str, str], object] = registry_for,
          sleep: Callable[[float], None] = time.sleep,
          monotonic: Callable[[], float] = time.monotonic) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    # `python3 -OO` strips docstrings, so do not depend on __doc__ here.
+    parser = argparse.ArgumentParser(description="Print the image built from a branch HEAD, pinned by digest.")
     parser.add_argument("repository", help="image repository without tag, e.g. ghcr.io/org/oriso-agencyservice")
     parser.add_argument("commit", help="full 40-character branch HEAD commit the deploy must run")
     parser.add_argument("--mutable-tag", help="branch tag (dev, pre-dev) to compare and report; never deployed")
@@ -258,35 +278,39 @@ def main(argv: list[str] | None = None,
         parser.error("mutable tag is not a valid tag")
 
     registry = registry_factory(repository["host"], repository["path"])
-    immutable_tag = f"sha-{args.commit[:7]}"
+    commit_tag = f"sha-{args.commit[:7]}"
     deadline = monotonic() + args.wait_seconds
+    seen_missing = False
     try:
         while True:
             try:
-                digest, revisions = _revisions(registry, immutable_tag)
+                digest, revisions = _revisions(registry, commit_tag)
                 break
             except (NotFound, TransientRegistryError, OSError, http.client.HTTPException) as error:
                 # Keep waiting through a missing image and through brief registry or network
                 # trouble; content that fails verification is never retried.
+                seen_missing = seen_missing or isinstance(error, NotFound)
                 remaining = deadline - monotonic()
                 if remaining < 1:
-                    if not isinstance(error, NotFound):
+                    # A registry hiccup on the last check does not turn a missing image into a failure.
+                    if not seen_missing:
                         raise
                     waited = f" after waiting {args.wait_seconds} s" if args.wait_seconds else ""
-                    print(f"No image for {args.commit}{waited}: {args.repository}:{immutable_tag} is missing. "
-                          "Its publish has not finished; nothing was deployed.", file=sys.stderr)
+                    print(f"No image for {args.commit}{waited}: {args.repository}:{commit_tag} is missing. "
+                          "Its publish is still running, failed or never ran; nothing was deployed.",
+                          file=sys.stderr)
                     return EXIT_NOT_PUBLISHED
                 pause = min(POLL_SECONDS, remaining)
                 reason = "not published yet" if isinstance(error, NotFound) else f"unreachable ({error})"
-                print(f"{args.repository}:{immutable_tag} {reason}; retrying in "
+                print(f"{args.repository}:{commit_tag} {reason}; retrying in "
                       f"{pause:.0f} s ({remaining:.0f} s left).", file=sys.stderr)
                 sleep(pause)
-            except LookupError as error:
-                print(f"Refusing {args.repository}:{immutable_tag}: {error}.", file=sys.stderr)
+            except NoRunnablePlatform as error:
+                print(f"Refusing {args.repository}:{commit_tag}: {error}.", file=sys.stderr)
                 return EXIT_WRONG_REVISION
         if revisions != {args.commit}:
             found = ", ".join(sorted(revision or "<no revision label>" for revision in revisions))
-            print(f"Refusing {args.repository}:{immutable_tag}: it was built from {found}, "
+            print(f"Refusing {args.repository}:{commit_tag}: it was built from {found}, "
                   f"not {args.commit}.", file=sys.stderr)
             return EXIT_WRONG_REVISION
     except (RegistryError, OSError, ValueError, http.client.HTTPException) as error:
@@ -298,9 +322,9 @@ def main(argv: list[str] | None = None,
         try:
             mutable_digest, mutable_revisions = _revisions(registry, args.mutable_tag)
             described = ", ".join(sorted(revision or "<no revision label>" for revision in mutable_revisions))
-        except (NotFound, LookupError):
+        except (NotFound, NoRunnablePlatform):
             mutable_digest, described = "", "no usable image"
-        except (RegistryError, OSError, ValueError, http.client.HTTPException) as error:
+        except Exception as error:  # noqa: BLE001 - informational only, must never block the verified HEAD
             mutable_digest, described = None, f"an unreadable image ({error})"
         if mutable_digest is None or mutable_digest != digest:
             if mutable_digest and mutable_revisions == {args.commit}:

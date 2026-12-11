@@ -31,6 +31,7 @@ for _ in {1..100}; do
 done
 grep -q '^agencyservice complete$' "$EVENTS" || exit 3
 [[ "$SCENARIO" != provider_failure ]] || exit 4
+[[ "$SCENARIO" != provider_skipped ]] || exit 75
 printf '%s\\n' 'userservice complete' >> "$EVENTS"
 """
 BEHAVIOR = {
@@ -42,7 +43,7 @@ sleep 0.05
 printf '%s\\n' 'tenantservice complete' >> "$EVENTS"
 [[ "$SCENARIO" != tenant_failure ]] || exit 6
 """,
-    "element-call": '[[ "$SCENARIO" != unrelated_failure ]] || exit 7',
+    "element-call": '[[ "$SCENARIO" != unrelated_failure ]] || exit 7\n[[ "$SCENARIO" != unrelated_skipped ]] || exit 75',
 }
 
 
@@ -59,6 +60,9 @@ class DevNightlyDeployTest(unittest.TestCase):
             "provider_missing": (1, False),
             "provider_timeout": (1, False),
             "provider_blocked": (0, False),
+            # Helm #183: exit 75 = HEAD image not published after the wait; a logged skip.
+            "provider_skipped": (0, False),
+            "unrelated_skipped": (0, True),
             "tenant_blocked": (0, False),
             "tenant_failure": (1, True),
             "unrelated_failure": (1, True),
@@ -147,6 +151,17 @@ exec "$@"
                 if scenario == "provider_blocked":
                     self.assertNotIn("userservice start", recorded)
                     self.assertIn("UserService was blocked", output)
+                if scenario.endswith("_skipped"):
+                    self.assertIn("finished with skipped services", output)
+                    self.assertNotIn("finished successfully", output)
+                    self.assertNotIn("FAILED", output)
+                    skipped = "userservice" if scenario == "provider_skipped" else "element-call"
+                    self.assertRegex(output, rf"SKIPPED\s+{skipped}\s+branch HEAD image not published")
+                    self.assertNotRegex(output, rf"SUCCESS\s+{skipped}")
+                if scenario == "provider_skipped":
+                    self.assertIn("UserService was skipped", output)
+                if scenario == "success":
+                    self.assertIn("finished successfully", output)
                 if scenario == "provider_timeout":
                     self.assertIn("exit=124", output)
                     self.assertIn("UserService rollout did not succeed", output)
