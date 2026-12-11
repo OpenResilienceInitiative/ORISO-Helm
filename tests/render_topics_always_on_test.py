@@ -8,7 +8,8 @@ The chart no longer offers a values key for it (`global.topicsEnabled` fed UserS
 literal "true" for both services: images that still read `feature.topics.enabled` (UserService's
 code default is `false`) keep topics on, a rollback to such an image cannot switch topics off,
 and images without the property ignore it. Drop the literal once no environment can run an image
-that reads the property. `TOPIC_ENRICHMENT_ENABLED` is removed: AgencyService never read it.
+that reads the property. `TOPIC_ENRICHMENT_ENABLED` is no longer injected: AgencyService never read it.
+Its ConfigMap key stays one release so pods of the previous ReplicaSet can still restart.
 The seeded tenants carry both topic settings as `true`.
 """
 
@@ -50,13 +51,28 @@ def named(documents: list[dict], kind: str, name: str) -> dict:
     )
 
 
+def container_env(documents: list[dict], service: str) -> dict[str, dict]:
+    deployment = named(documents, "Deployment", service)
+    return {entry["name"]: entry for entry in deployment["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+
+
 def test_topics_are_fixed_on_for_both_services() -> None:
     for overlays in OVERLAYS:
         documents = render(*overlays)
         for service in ("agencyservice", "userservice"):
             config = named(documents, "ConfigMap", f"{service}-configmap-env")["data"]
             assert config.get(KEY) == "true", f"{service}: {KEY} must be a fixed true ({overlays})"
-            assert "TOPIC_ENRICHMENT_ENABLED" not in config, f"{service}: dead TOPIC_ENRICHMENT_ENABLED"
+            env = container_env(documents, service)
+            reference = env.get(KEY, {}).get("valueFrom", {}).get("configMapKeyRef", {})
+            assert reference == {"key": KEY, "name": f"{service}-configmap-env"}, (
+                f"{service}: the Deployment must inject {KEY} from its ConfigMap ({overlays})"
+            )
+            assert "TOPIC_ENRICHMENT_ENABLED" not in env, f"{service}: Deployment still injects TOPIC_ENRICHMENT_ENABLED"
+        # Transitional: the dead key stays in the ConfigMap for one release, so pods of the
+        # previous ReplicaSet that still reference it can restart (no CreateContainerConfigError).
+        agency_config = named(documents, "ConfigMap", "agencyservice-configmap-env")["data"]
+        assert "TOPIC_ENRICHMENT_ENABLED" in agency_config, "keep TOPIC_ENRICHMENT_ENABLED one release for old pods"
+        assert "TOPIC_ENRICHMENT_ENABLED" not in named(documents, "ConfigMap", "userservice-configmap-env")["data"]
 
 
 def test_topics_cannot_be_switched_off_by_values() -> None:
