@@ -14,7 +14,9 @@ The seeded tenants carry both topic settings as `true`.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import subprocess
 
 import yaml
@@ -65,12 +67,39 @@ def test_topics_cannot_be_switched_off_by_values() -> None:
         assert config.get(KEY) == "true", f"{service}: a values key still switches topics off"
 
 
+# Seed files and the tenants that carry a settings object. Tenant 3 is seeded with NULL settings.
+SEEDED_TENANTS = {
+    "charts/mariadb/sql-schemas/tenantservice-schema.sql": {1, 2, 4, 20, 21, 22, 23},
+    "files/tenant-bootstrap.sql": {1},
+}
+TENANT_ROW = re.compile(r"^\s*\((\d+),'")
+SQL_STRING = re.compile(r"'((?:[^'\\]|\\.)*)'")
+
+
+def seeded_tenant_settings(seed: str) -> dict[int, dict]:
+    """Parse each seeded tenant row's settings JSON (the object with feature* keys)."""
+    settings: dict[int, dict] = {}
+    with open(os.path.join(CHART_DIR, seed), encoding="utf-8") as handle:
+        for line in handle:
+            row = TENANT_ROW.match(line)
+            if not row:
+                continue
+            for literal in SQL_STRING.findall(line):
+                if not literal.startswith("{"):
+                    continue
+                value = json.loads(re.sub(r"\\(.)", r"\1", literal))
+                if isinstance(value, dict) and any(key.startswith("feature") for key in value):
+                    settings[int(row.group(1))] = value
+    return settings
+
+
 def test_seeded_tenants_have_topics_on() -> None:
-    for seed in ("charts/mariadb/sql-schemas/tenantservice-schema.sql", "files/tenant-bootstrap.sql"):
-        with open(os.path.join(CHART_DIR, seed), encoding="utf-8") as handle:
-            text = handle.read().replace('\\"', '"')
-        for key in ("featureTopicsEnabled", "topicsInRegistrationEnabled"):
-            assert f'"{key}":false' not in text, f"{seed} seeds {key} false"
+    for seed, expected_tenants in SEEDED_TENANTS.items():
+        settings = seeded_tenant_settings(seed)
+        assert set(settings) == expected_tenants, f"{seed}: tenants with settings {sorted(settings)}"
+        for tenant_id, tenant_settings in settings.items():
+            for key in ("featureTopicsEnabled", "topicsInRegistrationEnabled"):
+                assert tenant_settings.get(key) is True, f"{seed}: tenant {tenant_id} {key} must be true"
 
 
 def test_values_no_longer_declare_the_switch() -> None:
