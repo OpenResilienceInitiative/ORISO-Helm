@@ -62,9 +62,9 @@ def load_cleanup_script():
 def main() -> int:
     assert "delete_stale_devices_after" not in homeserver()
     dev = homeserver("-f", os.path.join(CHART_DIR, "values-dev.yaml"))
-    assert dev["delete_stale_devices_after"] == "7d", dev.get("delete_stale_devices_after")
+    assert dev.get("delete_stale_devices_after") == "7d", dev.get("delete_stale_devices_after")
     prod = homeserver("-f", os.path.join(CHART_DIR, "values-prod.yaml"))
-    assert prod["delete_stale_devices_after"] == "30d", prod.get("delete_stale_devices_after")
+    assert prod.get("delete_stale_devices_after") == "30d", prod.get("delete_stale_devices_after")
 
     cleanup = load_cleanup_script()
     now = 100 * DAY_MS

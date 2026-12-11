@@ -123,7 +123,13 @@ matrix:
   # Synapse. An ORISO Web device unseen for this long cannot be used again
   # anyway (Keycloak sessions last at most 10 h). The cost: another Matrix
   # client or service account idle for 30 days is signed out and loses its
-  # local keys. Parked (dehydrated) devices have no last_seen and are kept.
+  # local keys. A stored access token that came from a normal /login (the
+  # MatrixRTC membership-reader token, an operator's
+  # userService.identitySuggestions admin token or SYNAPSE_ADMIN_TOKEN) is
+  # revoked with its device when it goes unused for 30 days. Dehydrated
+  # devices stay off on Prod (matrix.dehydratedDevices: false).
   # Run the read-only count first (scripts/cleanup-stale-matrix-devices.py,
-  # dry-run is the default).
+  # dry-run is the default). This overlay is loaded after the installation's
+  # values, so an installation that wants another limit sets
+  # matrix.deleteStaleDevicesAfter in a file loaded later or with --set.
   deleteStaleDevicesAfter: "30d"
