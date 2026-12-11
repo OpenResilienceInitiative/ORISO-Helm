@@ -147,7 +147,11 @@ def assert_clamav_runs_unprivileged(deployment: dict) -> None:
             "clamav needs a %s on its clamd port" % probe
         )
     startup = clamav["startupProbe"]
-    assert startup["periodSeconds"] * startup["failureThreshold"] >= 240, (
+    # Time of the last allowed failure: the first probe runs after the initial
+    # delay, so N failures span initialDelay + period * (N - 1) seconds.
+    last_failure = startup.get("initialDelaySeconds", 0) + startup.get("periodSeconds", 10) * (
+        startup.get("failureThreshold", 3) - 1)
+    assert last_failure >= 240, (
         "the clamav startup probe must allow the signature load (minutes)"
     )
 

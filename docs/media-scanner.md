@@ -193,7 +193,7 @@ Nothing in this chart rolls out on its own. For each environment:
    request answers 403 with reason `MCS_MEDIA_NOT_CLEAN` (not
    `MCS_MIME_TYPE_FORBIDDEN`), and
    `kubectl -n <namespace> logs deploy/media-scanner -c content-scanner`
-   shows a line ending in `FOUND`. Do not use a plain `eicar.com` or a zip:
+   shows `clamav: ... FOUND -> block` for that request. Do not use a plain `eicar.com` or a zip:
    the Dev MIME allowlist rejects them (`text/plain`,
    `application/octet-stream`) before ClamAV runs, so they look blocked even
    when virus scanning is broken. EICAR typed as text into a Word document is

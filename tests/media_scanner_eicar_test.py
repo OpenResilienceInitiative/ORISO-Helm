@@ -121,8 +121,15 @@ except OSError:
 '''
 
 
-def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
-    result = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)
+DOCKER_TIMEOUT_SECONDS = 300
+
+
+def docker(*args: str, check: bool = True,
+           timeout: float = DOCKER_TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
+    # Bounded, so a stalled Docker daemon fails the proof with a message (and
+    # cleanup still runs) instead of hanging until the CI step is killed.
+    result = subprocess.run(["docker", *args], capture_output=True, text=True,
+                            check=False, timeout=timeout)
     if check and result.returncode:
         raise AssertionError("docker %s failed (%d): %s" % (
             " ".join(args[:2]), result.returncode, result.stderr.strip()[-2000:]))
@@ -358,17 +365,25 @@ class ScannerStack:
     def stop_clamav(self) -> None:
         docker("rm", "-f", self.clamav)
 
-    def clamd_answers(self) -> bool:
-        result = docker(
-            "exec", self.netns, "python", "/mock/clamd_ping.py", str(self.clamav_port),
-            check=False,
-        )
+    def clamd_answers(self, timeout: float = 15) -> bool:
+        try:
+            result = docker(
+                "exec", self.netns, "python", "/mock/clamd_ping.py", str(self.clamav_port),
+                check=False, timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return False
         return result.returncode == 0
 
     def wait_for_clamd(self) -> None:
         deadline = time.monotonic() + CLAMD_READY_SECONDS
-        while time.monotonic() < deadline:
-            if self.clamd_answers():
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            # A PONG that only arrives after the deadline does not count.
+            if self.clamd_answers(timeout=max(1.0, min(15.0, remaining))) and (
+                    time.monotonic() <= deadline):
                 return
             time.sleep(3)
         raise AssertionError("clamd did not answer within %ds:\n%s" % (
@@ -388,12 +403,24 @@ class ScannerStack:
         raise AssertionError("scanner did not become ready:\n%s" % self.logs(self.scanner))
 
     def logs(self, name: str) -> str:
-        result = docker("logs", name, check=False)
+        try:
+            result = docker("logs", name, check=False, timeout=30)
+        except subprocess.TimeoutExpired:
+            return "(docker logs %s timed out)" % name
         return (result.stdout + result.stderr)[-4000:]
 
-    def stop(self) -> None:
+    def stop(self) -> list[str]:
+        """Remove every container; return the ones that could not be removed."""
+        failures = []
         for name in (self.scanner, self.clamav, self.netns):
-            docker("rm", "-f", name, check=False)
+            try:
+                result = docker("rm", "-f", name, check=False, timeout=60)
+            except subprocess.TimeoutExpired:
+                failures.append("%s: docker rm timed out" % name)
+                continue
+            if result.returncode and "No such container" not in result.stderr:
+                failures.append("%s: %s" % (name, result.stderr.strip()[-300:]))
+        return failures
 
     # -- requests --------------------------------------------------------
 
@@ -510,7 +537,14 @@ def main() -> int:
             stack.start()
             run(stack)
         finally:
-            stack.stop()
+            # Reported after the test result, so a cleanup problem never hides
+            # an earlier failure, but a leftover container never reads as green.
+            leftovers = stack.stop()
+            if leftovers:
+                print("FAIL: test containers were not removed:\n  " + "\n  ".join(leftovers),
+                      file=sys.stderr)
+        if leftovers:
+            return 1
     print("media scanner EICAR proof passed")
     return 0
 

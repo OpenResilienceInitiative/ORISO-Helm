@@ -24,9 +24,10 @@ jobs:
   validate:
     name: Render, unit, and guardrail tests
     runs-on: ubuntu-latest
-    # Three throwaway Keycloak containers add a few minutes; the media-scanner
-    # EICAR proof adds about two (image pulls, clamd start twice).
-    timeout-minutes: 35
+    # Three throwaway Keycloak containers add a few minutes. The earlier 25
+    # minutes plus the media-scanner EICAR proof's own 15-minute step limit
+    # (a normal run takes about two) gives 40.
+    timeout-minutes: 40
     env:
       PYTHONDONTWRITEBYTECODE: "1"
 
