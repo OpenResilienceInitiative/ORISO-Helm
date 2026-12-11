@@ -39,7 +39,7 @@ import json
 import os
 import re
 import shutil
-import socket
+import signal
 import subprocess
 import sys
 import tempfile
@@ -130,10 +130,12 @@ def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 
 def docker_memory(quantity: str) -> str:
-    """Kubernetes memory quantity (e.g. 2Gi, 512Mi) as a Docker --memory value."""
-    match = re.fullmatch(r"(\d+)(Ki|Mi|Gi)?", quantity)
+    """Kubernetes memory quantity (e.g. 2Gi, 512Mi, 2G, 2147483648) in bytes."""
+    units = {None: 1, "k": 10**3, "M": 10**6, "G": 10**9, "T": 10**12,
+             "Ki": 2**10, "Mi": 2**20, "Gi": 2**30, "Ti": 2**40}
+    match = re.fullmatch(r"(\d+)(k|M|G|T|Ki|Mi|Gi|Ti)?", str(quantity))
     assert match, "unsupported memory quantity %r" % quantity
-    return match.group(1) + {"Ki": "k", "Mi": "m", "Gi": "g", None: "b"}[match.group(2)]
+    return "%db" % (int(match.group(1)) * units[match.group(2)])
 
 
 def hardening_flags(pod_context: dict, container: dict) -> list[str]:
@@ -237,12 +239,6 @@ def minimal_docx(extra: dict[str, bytes] | None = None) -> bytes:
     return buffer.getvalue()
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def container_spec(deployment: dict, name: str) -> dict:
     containers = deployment["spec"]["template"]["spec"]["containers"]
     return next(container for container in containers if container["name"] == name)
@@ -257,7 +253,7 @@ class ScannerStack:
         self.netns = "mcs-netns-" + self.suffix
         self.clamav = "mcs-clamav-" + self.suffix
         self.scanner = "mcs-scanner-" + self.suffix
-        self.port = free_port()
+        self.port = 0  # chosen by Docker in start()
 
         configmap = get(documents, "ConfigMap", "media-scanner-config")
         deployment = get(documents, "Deployment", "media-scanner")
@@ -310,13 +306,16 @@ class ScannerStack:
         # Network namespace owner, also serving the stand-in homeserver.
         docker(
             "run", "-d", "--name", self.netns,
-            "-p", "127.0.0.1:%d:8080" % self.port,
+            # Docker picks a free host port; read back below (no bind race).
+            "-p", "127.0.0.1::8080",
             "--user", "1000:1000",
             "-v", "%s:/mock:ro" % self.mock_dir,
             "-v", "%s:/media:ro" % self.media_dir,
             "--entrypoint", "python",
             image, "/mock/homeserver.py", str(MOCK_HOMESERVER_PORT),
         )
+        published = docker("port", self.netns, "8080/tcp").stdout.split()[0]
+        self.port = int(published.rsplit(":", 1)[1])
         self.start_clamav()
         self.wait_for_clamd()
 
@@ -325,7 +324,8 @@ class ScannerStack:
             *hardening_flags(self.pod_context, self.scanner_spec),
             # The pod's emptyDir; owned like fsGroup would make it.
             "--tmpfs", "/tmp/mcs:uid=%d,gid=%d,mode=0770" % (
-                self.pod_context["runAsUser"], self.pod_context["fsGroup"]),
+                self.pod_context["runAsUser"],
+                self.pod_context.get("fsGroup", self.pod_context.get("runAsGroup", 0))),
             "-v", "%s:/config:ro" % self.config_dir,
             "-v", "%s:/scripts:ro" % self.scripts_dir,
             "-v", "%s:/crypto:ro" % self.crypto_dir,
@@ -351,6 +351,8 @@ class ScannerStack:
             "-e", "CLAMAV_NO_FRESHCLAMD=true",
             "--entrypoint", self.clamav_spec["command"][0],
             self.clamav_spec["image"],
+            *self.clamav_spec["command"][1:],
+            *self.clamav_spec.get("args", []),
         )
 
     def stop_clamav(self) -> None:
@@ -457,7 +459,9 @@ def run(stack: ScannerStack) -> None:
     logs = stack.logs(stack.scanner)
     assert "FOUND" in logs and "Eicar" in logs, (
         "the EICAR file was blocked, but not by ClamAV:\n%s" % logs)
-    assert "not allowed" not in logs, "the MIME allowlist blocked the EICAR DOCX:\n%s" % logs
+    # The pinned scanner logs an allowlist rejection with this exact phrase.
+    assert "MIME type for file is forbidden" not in logs, (
+        "the MIME allowlist blocked the EICAR DOCX:\n%s" % logs)
     print("ok: EICAR DOCX is blocked by ClamAV (MCS_MEDIA_NOT_CLEAN)")
 
     # 3. ClamAV unreachable: a clean file is blocked, never released unscanned.
@@ -477,7 +481,13 @@ def run(stack: ScannerStack) -> None:
     print("ok: after ClamAV recovers the same clean file is released (outage not cached)")
 
 
+def _exit_on_sigterm(signum, frame):  # noqa: ARG001
+    # Turn `timeout`/`kill` into SystemExit so `finally` removes the containers.
+    raise SystemExit(128 + signum)
+
+
 def main() -> int:
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
     if not docker_available():
         message = "Docker is not available; the real EICAR proof did not run"
         if os.environ.get("ORISO_REQUIRE_MEDIA_SCANNER_DOCKER") == "1":

@@ -157,8 +157,10 @@ jobs:
         # ORISO-Helm#672: the Dev scanner pod rebuilt from the rendered chart
         # (pinned matrix-content-scanner + ClamAV). EICAR is blocked, clean
         # files pass, a ClamAV outage blocks and is not cached.
-        # A missing Docker fails the step instead of skipping.
-        timeout-minutes: 10
+        # A missing Docker fails the step instead of skipping. The step limit
+        # stays above the test's own waits (2x clamd start, scanner start), so
+        # a slow runner fails with the test's ClamAV/scanner logs.
+        timeout-minutes: 15
         env:
           ORISO_REQUIRE_MEDIA_SCANNER_DOCKER: "1"
         run: python tests/media_scanner_eicar_test.py

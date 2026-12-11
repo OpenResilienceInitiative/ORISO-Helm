@@ -113,6 +113,22 @@ spec:
             initialDelaySeconds: 60
             periodSeconds: 20
             failureThreshold: 10
+          # /init-unprivileged backgrounds clamd and then idles in `tail -f`,
+          # so a dead clamd leaves the container running and the pod NotReady
+          # for good (every download blocked). The liveness probe restarts it.
+          # clamd opens its port only after the signatures are loaded, so the
+          # startup probe gives that up to 5 minutes before liveness applies.
+          startupProbe:
+            tcpSocket:
+              port: {{ .Values.mediaScanner.clamavPort }}
+            periodSeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket:
+              port: {{ .Values.mediaScanner.clamavPort }}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
       volumes:
         - name: config
           configMap:

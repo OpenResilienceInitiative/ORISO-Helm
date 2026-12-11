@@ -145,8 +145,14 @@ ClamAV needs roughly 1–2 GiB and about a minute to load its signature database
 Until clamd answers, the pod stays out of the service, so downloads fail at the
 edge rather than bypassing the scan. The defaults in `values.yaml.default`
 (scanner 100m/256Mi request, 512Mi limit; ClamAV 200m/1Gi request, 1 CPU/2Gi
-limit) are sized for that; do not lower the ClamAV memory limit below 2Gi, or
-clamd is OOM-killed while it reloads signatures and every download blocks.
+limit) are the floor for that, not a comfortable margin: do not lower the
+ClamAV memory limit below 2Gi, or clamd is OOM-killed while it reloads
+signatures and every download blocks. A reload of the pinned image under a 2g
+limit peaked at about 1.86 GiB without freshclam running; in the pod, freshclam
+test-loads each update at the same time. Watch for `OOMKilled` on the `clamav`
+container after the daily update and raise the limit if it shows up
+(follow-up in ORISO-Helm#672). If clamd dies, the liveness probe restarts the
+container.
 
 ## Signature updates
 
@@ -181,10 +187,17 @@ Nothing in this chart rolls out on its own. For each environment:
    ready. If `content-scanner` restarts with `can't open '/data/config.yaml'`,
    the chart predates ORISO-Helm#672; upgrade it.
 4. `GET https://<domain>/_matrix/media_proxy/unstable/public_key` returns a key.
-5. In a chat, attach the EICAR test file as its own file (a plain
-   `eicar.com`, or a DOCX/zip that contains it as a separate part, as the CI
-   test does): it must never open for the other side; a clean PDF opens.
-   EICAR typed as text into a Word document is not detected by ClamAV.
+5. In a chat, attach a DOCX that contains the EICAR test file as a separate
+   part (as the CI test does): it must never open for the other side, and a
+   clean PDF opens. Then confirm it was ClamAV that stopped it: the blocked
+   request answers 403 with reason `MCS_MEDIA_NOT_CLEAN` (not
+   `MCS_MIME_TYPE_FORBIDDEN`), and
+   `kubectl -n <namespace> logs deploy/media-scanner -c content-scanner`
+   shows a line ending in `FOUND`. Do not use a plain `eicar.com` or a zip:
+   the Dev MIME allowlist rejects them (`text/plain`,
+   `application/octet-stream`) before ClamAV runs, so they look blocked even
+   when virus scanning is broken. EICAR typed as text into a Word document is
+   not detected by ClamAV either.
 6. Scale the deployment to zero: attachments stop opening (no bypass). Scale
    back to one.
 

@@ -139,6 +139,17 @@ def assert_clamav_runs_unprivileged(deployment: dict) -> None:
     assert not clamav.get("volumeMounts"), (
         "clamav must not mount volumes over the image's baked-in signature DB"
     )
+    # /init-unprivileged keeps the container alive after clamd dies; without
+    # a liveness probe nothing restarts it and every download stays blocked.
+    port = clamav["ports"][0]["containerPort"]
+    for probe in ("startupProbe", "livenessProbe"):
+        assert clamav.get(probe, {}).get("tcpSocket", {}).get("port") == port, (
+            "clamav needs a %s on its clamd port" % probe
+        )
+    startup = clamav["startupProbe"]
+    assert startup["periodSeconds"] * startup["failureThreshold"] >= 240, (
+        "the clamav startup probe must allow the signature load (minutes)"
+    )
 
 
 def assert_scanner_entrypoint_replaced(deployment: dict) -> None:
