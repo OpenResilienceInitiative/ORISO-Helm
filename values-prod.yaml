@@ -55,7 +55,10 @@ signoz:
   orisoIngress:
     enabled: false
     # Public SigNoz routes, once opted in, use the gateway instead of snippets
-    # (ORISO-Helm#536). Nothing renders while every SigNoz route is off.
+    # (ORISO-Helm#536). Nothing renders while every SigNoz route is off. An
+    # installation that already publishes a SigNoz route prepares the gateway in
+    # its own rollout first (useRouteGateway=false), then switches
+    # (docs/signoz-ingress-route-gateway.md).
     prepareRouteGateway: true
     useRouteGateway: true
   orisoObservability:
@@ -130,12 +133,16 @@ userService:
 # offline, so the chart's live guards (RBAC rollout, live snippet inventory) do
 # not run. Before syncing, the operator moves every nginx-class Ingress into the
 # release namespace or off this controller, then applies the stages listed in
-# values-pre-dev.yaml through the installation's own values, verifying each.
+# values-pre-dev.yaml, verifying each. Stage overrides must load after this file
+# (a later -f, --set, or Argo CD parameters); values loaded before it are
+# replaced by the end state below.
 # An installation that sets nginxController.enabled=false and uses its own
 # controller gets only the route changes. That controller must first list
-# Permissions-Policy in global-allowed-response-headers and set
-# limit-req-status-code: "429"; otherwise the routes lose the header and answer
-# 503. Disable snippets and scope its Secret access in its own configuration.
+# Permissions-Policy in global-allowed-response-headers, set
+# limit-req-status-code: "429", and carry the /_synapse path check as its own
+# server-snippet (docs/ingress-snippet-shutdown.md); otherwise the routes lose
+# the header, answer 503 instead of 429, and expose non-client /_synapse paths.
+# Disable snippets and scope its Secret access in its own configuration.
 nginxController:
   # Standard Permissions-Policy header and HTTP 429 instead of snippets.
   useStandardRoutePolicies: true

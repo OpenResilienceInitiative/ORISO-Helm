@@ -63,21 +63,38 @@ def snippet_ingresses(docs):
 
 
 def cluster_secret_grants(docs):
-    """ClusterRoles that let any subject read Secrets cluster-wide."""
-    return sorted(
+    """ClusterRoles that let any subject read Secrets cluster-wide.
+
+    A binding to a ClusterRole the chart does not render (cluster-admin, edit, ...)
+    or to an aggregated one cannot be checked from its rules, so it counts too.
+    """
+    roles = {name: doc for (kind, name), doc in docs.items() if kind == "ClusterRole"}
+    unchecked = {
+        doc["roleRef"]["name"]
+        for (kind, _), doc in docs.items()
+        if kind == "ClusterRoleBinding"
+        and (doc["roleRef"]["name"] not in roles or roles[doc["roleRef"]["name"]].get("aggregationRule"))
+    }
+    return sorted(unchecked | {
         name
-        for (kind, name), doc in docs.items()
-        if kind == "ClusterRole"
+        for name, doc in roles.items()
         for rule in doc.get("rules") or []
         if {"", "*"} & set(rule.get("apiGroups") or [])
         and {"secrets", "*"} & set(rule.get("resources") or [])
         and {"get", "list", "watch", "*"} & set(rule.get("verbs") or [])
-    )
+    })
 
 
 def assert_environment(name, overlays):
     docs = by_key(render(*overlays))
     assert not snippet_ingresses(docs), f"{name}: snippet annotations left: {snippet_ingresses(docs)}"
+    # The scoped controller serves only the release namespace.
+    elsewhere = sorted(
+        f"{doc['metadata']['namespace']}/{key[1]}"
+        for key, doc in docs.items()
+        if key[0] == "Ingress" and doc["metadata"].get("namespace", "caritas") != "caritas"
+    )
+    assert not elsewhere, f"{name}: Ingresses the scoped controller would not serve: {elsewhere}"
 
     controller = docs[("ConfigMap", "ingress-nginx-controller")]["data"]
     assert controller["allow-snippet-annotations"] == "false", name

@@ -105,6 +105,8 @@ class SigNozExposureDefaults(unittest.TestCase):
                 f"{UI}-otel-agent", f"{UI}-otel-cluster", "db-monitoring-reconcile", f"{UI}-observability",
             )
             or "signoz-otel-gateway" in doc["metadata"]["name"]
+            # The overlay prepares the route gateway; it renders only with a public route.
+            or doc["metadata"]["name"].startswith(GATEWAY)
             for doc in docs
         ))
 
