@@ -117,12 +117,15 @@ spec:
           # so a dead clamd leaves the container running and the pod NotReady
           # for good (every download blocked). The liveness probe restarts it.
           # clamd opens its port only after the signatures are loaded, so the
-          # startup probe gives that up to 5 minutes before liveness applies.
+          # startup probe gives that up to 10 minutes before liveness applies
+          # (1-CPU limit, and freshclam may test-load an update at the same
+          # time). A restart backs off (CrashLoopBackOff), so a stuck pod does
+          # not hammer the ClamAV CDN.
           startupProbe:
             tcpSocket:
               port: {{ .Values.mediaScanner.clamavPort }}
             periodSeconds: 10
-            failureThreshold: 30
+            failureThreshold: 60
           livenessProbe:
             tcpSocket:
               port: {{ .Values.mediaScanner.clamavPort }}

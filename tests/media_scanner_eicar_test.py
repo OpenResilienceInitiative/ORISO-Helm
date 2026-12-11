@@ -123,6 +123,10 @@ except OSError:
 
 DOCKER_TIMEOUT_SECONDS = 300
 
+# Requests go to 127.0.0.1 directly, never through an HTTP(S)_PROXY from the
+# developer's environment.
+URL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 def docker(*args: str, check: bool = True,
            timeout: float = DOCKER_TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
@@ -162,7 +166,10 @@ def hardening_flags(pod_context: dict, container: dict) -> list[str]:
         flags.append("--read-only")
     limit = container.get("resources", {}).get("limits", {}).get("memory")
     if limit:
-        flags += ["--memory", docker_memory(limit)]
+        # Same value for --memory-swap: otherwise Docker grants as much swap
+        # again, and a runner with swap would hide an OOM the pod would hit
+        # (Kubernetes nodes run without swap).
+        flags += ["--memory", docker_memory(limit), "--memory-swap", docker_memory(limit)]
     return flags
 
 
@@ -387,27 +394,29 @@ class ScannerStack:
                 return
             time.sleep(3)
         raise AssertionError("clamd did not answer within %ds:\n%s" % (
-            CLAMD_READY_SECONDS, self.logs(self.clamav)))
+            CLAMD_READY_SECONDS, self.logs(self.clamav)[-4000:]))
 
     def wait_for_scanner(self) -> None:
         url = "http://127.0.0.1:%d/_matrix/media_proxy/unstable/public_key" % self.port
         deadline = time.monotonic() + SCANNER_READY_SECONDS
         while time.monotonic() < deadline:
             try:
-                with urllib.request.urlopen(url, timeout=5) as response:
+                with URL_OPENER.open(url, timeout=5) as response:
                     if response.status == 200:
                         return
             except (urllib.error.URLError, OSError):
                 pass
             time.sleep(2)
-        raise AssertionError("scanner did not become ready:\n%s" % self.logs(self.scanner))
+        raise AssertionError("scanner did not become ready:\n%s" % self.logs(self.scanner)[-4000:])
 
     def logs(self, name: str) -> str:
+        """Full container log (stdout and stderr), so assertions never miss a
+        line; callers shorten it only for error messages."""
         try:
             result = docker("logs", name, check=False, timeout=30)
         except subprocess.TimeoutExpired:
             return "(docker logs %s timed out)" % name
-        return (result.stdout + result.stderr)[-4000:]
+        return result.stdout + result.stderr
 
     def stop(self) -> list[str]:
         """Remove every container; return the ones that could not be removed."""
@@ -434,7 +443,7 @@ class ScannerStack:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with URL_OPENER.open(request, timeout=120) as response:
                 return response.status, response.read()
         except urllib.error.HTTPError as error:
             return error.code, error.read()
@@ -451,7 +460,7 @@ def assert_released(stack: ScannerStack, plaintext: bytes, label: str) -> dict:
     file_info = put_encrypted(stack, plaintext)
     status, body = stack.download_encrypted(file_info)
     assert status == 200, "%s was not released (%d): %r\n%s" % (
-        label, status, body[:300], stack.logs(stack.scanner))
+        label, status, body[:300], stack.logs(stack.scanner)[-4000:])
     # The encrypted route returns the ciphertext the client then decrypts.
     assert hashlib.sha256(body).digest() == base64.b64decode(
         file_info["hashes"]["sha256"] + "=="), "%s came back altered" % label
@@ -484,11 +493,13 @@ def run(stack: ScannerStack) -> None:
     infected = put_encrypted(stack, minimal_docx({"word/media/eicar.com": EICAR}))
     assert_blocked(stack, infected, "EICAR DOCX")
     logs = stack.logs(stack.scanner)
-    assert "FOUND" in logs and "Eicar" in logs, (
-        "the EICAR file was blocked, but not by ClamAV:\n%s" % logs)
+    # scan.py logs `clamav: <reply> FOUND -> block`; ClamAV names EICAR
+    # `Eicar-Signature`, `Eicar-Test-Signature` or `Win.Test.EICAR_HDB-1`.
+    assert re.search(r"clamav: .*eicar.*FOUND -> block", logs, re.IGNORECASE), (
+        "the EICAR file was blocked, but not by ClamAV:\n%s" % logs[-4000:])
     # The pinned scanner logs an allowlist rejection with this exact phrase.
     assert "MIME type for file is forbidden" not in logs, (
-        "the MIME allowlist blocked the EICAR DOCX:\n%s" % logs)
+        "the MIME allowlist blocked the EICAR DOCX:\n%s" % logs[-4000:])
     print("ok: EICAR DOCX is blocked by ClamAV (MCS_MEDIA_NOT_CLEAN)")
 
     # 3. ClamAV unreachable: a clean file is blocked, never released unscanned.
@@ -515,6 +526,10 @@ def _exit_on_sigterm(signum, frame):  # noqa: ARG001
 
 def main() -> int:
     signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    if sys.flags.optimize:
+        # `python -O` strips every assert below and would report green.
+        print("FAIL: run without -O / PYTHONOPTIMIZE; the checks are asserts", file=sys.stderr)
+        return 1
     if not docker_available():
         message = "Docker is not available; the real EICAR proof did not run"
         if os.environ.get("ORISO_REQUIRE_MEDIA_SCANNER_DOCKER") == "1":

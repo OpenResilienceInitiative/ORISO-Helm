@@ -91,8 +91,10 @@ before flipping `enabled`.
 
    Then verify:
    - `GET https://<domain>/_matrix/media_proxy/unstable/public_key` returns a key
-   - an EICAR file uploaded in a chat is never retrievable through the client
-     media path
+   - an EICAR test file is blocked by ClamAV, not by the MIME allowlist. Follow
+     step 5 of the operator checklist below (EICAR inside a DOCX, reason
+     `MCS_MEDIA_NOT_CLEAN`, a `clamav: ... FOUND -> block` log line); a plain
+     `eicar.com` is rejected by the allowlist first and proves nothing
    - with the scanner scaled to zero, media downloads fail — no silent
      direct-Synapse bypass
    - `GET https://<domain>/_matrix/media/v3/download/...` answers 403
@@ -194,8 +196,8 @@ Nothing in this chart rolls out on its own. For each environment:
    `MCS_MIME_TYPE_FORBIDDEN`), and
    `kubectl -n <namespace> logs deploy/media-scanner -c content-scanner`
    shows `clamav: ... FOUND -> block` for that request. Do not use a plain `eicar.com` or a zip:
-   the Dev MIME allowlist rejects them (`text/plain`,
-   `application/octet-stream`) before ClamAV runs, so they look blocked even
+   the Dev MIME allowlist rejects them (`text/plain`, `application/zip`)
+   before ClamAV runs, so they look blocked even
    when virus scanning is broken. EICAR typed as text into a Word document is
    not detected by ClamAV either.
 6. Scale the deployment to zero: attachments stop opening (no bypass). Scale
