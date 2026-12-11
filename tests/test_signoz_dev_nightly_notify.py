@@ -14,6 +14,7 @@ from scripts import signoz_dev_nightly_notify as notify
 
 
 RUN_URL = journal.DEV_NIGHTLY_RUN_URL + "91"
+LONG_RUN_URL = journal.DEV_NIGHTLY_RUN_URL + "9" * 16
 SLOT = "2026-11-24T02:30:00Z"
 LAUNCHER = "c" * 40
 SOURCE = "d" * 40
@@ -132,7 +133,7 @@ class NightlyNotificationTest(TestCase):
             self.assertIn("absent", received[1][1]["text"])
             self.assertIn(LAUNCHER, received[1][1]["text"])
             self.assertIn("Dev nightly recovered", received[2][1]["text"])
-            self.assertEqual(notify.load_state(self.path), {"cursor": "s=5", "nightly": None, "watcher": None})
+            self.assertEqual(notify.load_state(self.path), {"cursor": "s=5", "nightly": None, "watcher": None, "strikes": 0})
 
     def test_public_only_success_reports_each_missing_proof(self):
         entry = completion("s=1", "red")
@@ -173,6 +174,8 @@ class NightlyNotificationTest(TestCase):
         self.runner.cadence = "timer-not-active"
         self.runner.fail_page = True
         notify.relay(self.runner.read, seen.append, self.path)
+        self.assertEqual(len(seen), 1)
+        notify.relay(self.runner.read, seen.append, self.path)
         self.assertIn("timer is inactive", seen[-1])
         self.runner.cadence = "recent-completion"
         self.runner.fail_page = False
@@ -180,10 +183,96 @@ class NightlyNotificationTest(TestCase):
         del unknown["probe"]
         self.runner.entries.append(unknown)
         notify.relay(self.runner.read, seen.append, self.path)
-        self.assertIn("monitor runner recovered", seen[-2])
-        self.assertIn("no verified workflow evidence", seen[-1])
+        self.assertIn("monitor runner recovered", seen[-1])
+        self.assertEqual(len(seen), 3)
         self.assertIsNotNone(notify.load_state(self.path)["nightly"])
+        self.assertEqual(notify.load_state(self.path)["cursor"], "s=2")
         self.runner.entries.append(completion("s=3", "green"))
         notify.relay(self.runner.read, seen.append, self.path)
         self.assertIn("Dev nightly recovered", seen[-1])
         self.assertIsNone(notify.load_state(self.path)["nightly"])
+
+    def test_monitor_crash_reported_as_pending_opens_an_unknown_incident(self):
+        crash = completion("s=1", "within-grace")
+        del crash["probe"]
+        self.runner.entries += [crash, completion("s=2", "within-grace")]
+        seen = []
+        notify.relay(self.runner.read, seen.append, self.path)
+        self.assertEqual(len(seen), 2)
+        self.assertIn("UNKNOWN", seen[0])
+        self.assertIn("without a pending workflow receipt", seen[0])
+        self.assertIn(crash["completed_at"], seen[0])
+        self.assertIn("Dev nightly recovered", seen[1])
+        self.assertEqual(notify.load_state(self.path)["cursor"], "s=2")
+        self.assertIsNone(notify.load_state(self.path)["nightly"])
+
+    def test_verified_pending_keeps_an_open_failure(self):
+        crash = completion("s=2", "within-grace")
+        del crash["probe"]
+        self.runner.entries += [completion("s=1", "red"), crash, completion("s=3", "within-grace")]
+        seen = []
+        notify.relay(self.runner.read, seen.append, self.path)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("CRITICAL", seen[0])
+        self.assertIsNotNone(notify.load_state(self.path)["nightly"])
+
+    def test_single_unverified_samples_do_not_flap_the_incident(self):
+        unverified_red = completion("s=2", "red")
+        del unverified_red["probe"]
+        unverified_red["state"] = "UNKNOWN"
+        unverified_green = completion("s=5", "green")
+        del unverified_green["probe"]
+        moved_branch = completion("s=3", "red")
+        moved_branch["probe"]["defaultBranchSha"] = "e" * 40
+        self.runner.entries += [
+            completion("s=1", "red"), unverified_red, moved_branch,
+            completion("s=4", "green"), unverified_green, completion("s=6", "green"),
+        ]
+        seen = []
+        notify.relay(self.runner.read, seen.append, self.path)
+        self.assertEqual(len(seen), 2)
+        self.assertIn("CRITICAL", seen[0])
+        self.assertIn("Dev nightly recovered", seen[1])
+        self.assertEqual(notify.load_state(self.path)["nightly"], None)
+
+    def test_one_missed_runner_poll_sends_nothing(self):
+        seen = []
+        self.runner.fail_page = True
+        notify.relay(self.runner.read, seen.append, self.path)
+        self.runner.fail_page = False
+        notify.relay(self.runner.read, seen.append, self.path)
+        self.assertEqual(seen, [])
+        self.assertEqual(notify.load_state(self.path)["strikes"], 0)
+
+    def test_report_above_the_journal_field_limit_keeps_every_job(self):
+        jobs = sorted(journal.NIGHTLY_JOBS)
+        steps = sorted(journal.NIGHTLY_STEPS, key=len, reverse=True)
+        problems = [
+            {
+                "job": job, "url": f"{LONG_RUN_URL}/job/{8_999_999_999_999_000 + index}",
+                "status": "completed", "conclusion": "failure",
+                "step": {"number": index + 2, "name": steps[index], "status": "completed", "conclusion": "failure"},
+            }
+            for index, job in enumerate(jobs)
+        ]
+        entry = completion("s=1", "red")
+        detail = " ".join(journal.describe_nightly_problem(problem) for problem in problems)
+        report = {
+            "repository": journal.DEV_NIGHTLY_REPOSITORY, "target": journal.DEV_NIGHTLY_TARGET, "state": "red",
+            "scheduledAt": SLOT, "defaultBranchSha": LAUNCHER, "checkedAt": entry["completed_at"],
+            "detail": f"{detail} E2E test source {SOURCE}.",
+            # Unreviewed fields are ignored, but count towards the journal field size.
+            "observedBuilds": ["x" * 64] * 8,
+            "run": {
+                "url": LONG_RUN_URL, "createdAt": SLOT, "attempt": 1, "launcherSha": LAUNCHER, "status": "completed",
+                "conclusion": "failure", "testSourceSha": SOURCE, "problem": problems[0], "problems": problems,
+            },
+        }
+        message = json.dumps(report, separators=(",", ":"))
+        self.assertGreater(len(message.encode()), 4096)
+        entry["probe"] = journal.project_nightly_probe(message, entry)
+        self.runner.entries.append(entry)
+        seen = []
+        notify.relay(self.runner.read, seen.append, self.path)
+        for problem in problems:
+            self.assertIn(problem["url"], seen[0])

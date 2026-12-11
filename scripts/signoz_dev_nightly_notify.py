@@ -29,7 +29,11 @@ WATCH_REASONS = {
 SLACK_WEBHOOK = re.compile(r"https://hooks\.slack\.com(/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9_-]+)")
 SSH_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 CURSOR = re.compile(r"[A-Za-z0-9=;:+-]{1,512}")
-READ_LIMIT = 128 * 1024
+# A full page holds 24 completions, each with a bounded probe of up to 16 KiB of reviewed fields.
+READ_LIMIT = 1024 * 1024
+UNVERIFIED_PENDING = "UNKNOWN pending without receipt"
+# Consecutive failed runner polls before the runner incident opens. One missed poll is not an outage.
+WATCHER_STRIKES = 2
 
 
 def read_runner(alias, *args):
@@ -71,11 +75,14 @@ def send_slack(path, message, *, connect=http.client.HTTPSConnection):
 
 def load_state(path):
     if not path.exists():
-        return {"cursor": None, "nightly": None, "watcher": None}
+        return {"cursor": None, "nightly": None, "watcher": None, "strikes": 0}
     saved = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=journal.unique_object)
-    if set(saved) != {"cursor", "nightly", "watcher"} or (
+    saved.setdefault("strikes", 0)
+    if set(saved) != {"cursor", "nightly", "watcher", "strikes"} or (
         saved["cursor"] is not None and not CURSOR.fullmatch(saved["cursor"])
-    ) or any(saved[key] is not None and not isinstance(saved[key], str) for key in ("nightly", "watcher")):
+    ) or any(saved[key] is not None and not isinstance(saved[key], str) for key in ("nightly", "watcher")) or (
+        type(saved["strikes"]) is not int or not 0 <= saved["strikes"] <= WATCHER_STRIKES
+    ):
         raise ValueError("invalid saved cursor or incident state")
     return saved
 
@@ -90,6 +97,11 @@ def save_state(path, state):
             pending.replace(path)
         finally:
             pending.unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def cadence_result(read):
@@ -127,19 +139,25 @@ def completion_page(read, cursor):
 
 
 def nightly_result(completion):
+    """Return the level, a stable incident identity and the message evidence."""
     state = completion["state"]
-    if state == "PENDING":
-        return state, ""
     try:
         probe = journal.project_nightly_probe(json.dumps(completion["probe"]), completion)
     except (KeyError, TypeError, ValueError):
         if state == "OK":
-            state = "UNKNOWN"
-        return state, "The monitor produced no verified workflow evidence."
+            # The manager verdict is green, but only a verified receipt may close an incident.
+            return None, None, ""
+        if state == "PENDING":
+            # The monitor also exits 1 when Node itself fails, which must not look like a pending run.
+            state, identity = "UNKNOWN", UNVERIFIED_PENDING
+            reason = "The monitor exited as pending without a pending workflow receipt."
+        else:
+            identity, reason = f"{state} unverified", "The monitor produced no verified workflow evidence."
+        return state, identity, f"{reason}\nCompleted at {completion['completed_at']}"
+    if state == "PENDING":
+        return state, None, "The monitor reports a pending workflow again."
 
     rows = [f"{journal.DEV_NIGHTLY_TARGET} · {probe['state']} · {probe['scheduledAt']}"]
-    if "defaultBranchSha" in probe:
-        rows.append(f"Default branch revision {probe['defaultBranchSha']}")
     if "detail" in probe:
         rows.append(probe["detail"])
     if run := probe.get("run"):
@@ -148,27 +166,29 @@ def nightly_result(completion):
         rows.append(f"GitHub attempt {run['attempt']} {run['url']}")
         for problem in run.get("problems", [run["problem"]] if "problem" in run else []):
             rows.append(f"{problem['job']} {problem['url']}")
-    return state, "\n".join(rows)
+    # The default branch head moves independently of the failed run, so it stays out of the identity.
+    identity = "\n".join([state, *rows])
+    if "defaultBranchSha" in probe:
+        rows.insert(1, f"Default branch revision {probe['defaultBranchSha']}")
+    return state, identity, "\n".join(rows)
 
 
 def relay(read, send, path):
     saved = load_state(path)
+    stored = dict(saved)
 
-    def apply(key, level, evidence, cursor=None):
+    def apply(key, level, identity, evidence):
         previous = saved[key]
         label = "Dev nightly" if key == "nightly" else "Dev nightly monitor runner"
-        if level == "OK" and previous:
+        if (level == "OK" and previous) or (level == "PENDING" and previous == UNVERIFIED_PENDING):
             send(f"{label} recovered\n{evidence}")
             saved[key] = None
-        elif level in {"CRITICAL", "UNKNOWN"}:
-            message = f"{label} · {level}\n{evidence}"
-            if previous != message:
-                send(message)
-                saved[key] = message
-        if cursor is not None:
-            saved["cursor"] = cursor
-        if cursor is not None or previous != saved[key]:
-            save_state(path, saved)
+        elif level == "CRITICAL" or (level == "UNKNOWN" and previous is None):
+            # An UNKNOWN observation never replaces an open incident, so a single
+            # unverifiable sample between two identical failures sends nothing.
+            if previous != identity:
+                send(f"{label} · {level}\n{evidence}")
+                saved[key] = identity
 
     health, evidence = cadence_result(read)
     try:
@@ -177,10 +197,20 @@ def relay(read, send, path):
         if health == "OK":
             health, evidence = "UNKNOWN", "The journal could not be read from the last accepted cursor."
         entries = []
-    apply("watcher", health, evidence)
+    if health == "OK":
+        saved["strikes"] = 0
+        apply("watcher", health, None, evidence)
+    else:
+        saved["strikes"] = min(saved["strikes"] + 1, WATCHER_STRIKES)
+        if saved["strikes"] >= WATCHER_STRIKES:
+            apply("watcher", health, f"{health}\n{evidence}", evidence)
+    if saved != stored:
+        save_state(path, saved)
     for entry in entries:
-        state, detail = nightly_result(entry)
-        apply("nightly", state, detail, entry["cursor"])
+        level, identity, detail = nightly_result(entry)
+        apply("nightly", level, identity, detail)
+        saved["cursor"] = entry["cursor"]
+        save_state(path, saved)
 
 
 def main():

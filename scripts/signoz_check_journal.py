@@ -116,7 +116,9 @@ NIGHTLY_DIAGNOSTIC_DETAILS = {
 }
 GITHUB_NUMBER = r"[1-9][0-9]{0,15}"
 GIT_SHA = re.compile(r"[0-9a-f]{40}")
-MAX_NIGHTLY_MESSAGE_BYTES = 4096
+# journalctl reports fields of 4096 bytes or more as null unless --all is passed.
+# A report with every reviewed job failing can exceed that, so the stdout read uses --all.
+MAX_NIGHTLY_MESSAGE_BYTES = 16 * 1024
 
 
 def read_journal(options, matches, limit, *, fields=JOURNAL_FIELDS, timeout="8s"):
@@ -323,9 +325,14 @@ def project_nightly_probe(message, completion):
 def add_nightly_probes(completed, ids):
     if not ids:
         return
+    boots = sorted({
+        row["boot_id"] for row in completed
+        if isinstance(row.get("boot_id"), str) and re.fullmatch("[0-9a-f]{32}", row["boot_id"])
+    })
     try:
-        stdout, extra = read_journal((), (
+        stdout, extra = read_journal(("--all",), (
             "_TRANSPORT=stdout", f"_SYSTEMD_UNIT={DEV_NIGHTLY}",
+            *(f"_BOOT_ID={value}" for value in boots),
             *(f"_SYSTEMD_INVOCATION_ID={value}" for value in ids),
         ), PAGE_SIZE * 2, fields=DEV_NIGHTLY_STDOUT_FIELDS, timeout="2s")
     except (OSError, ValueError, subprocess.SubprocessError):

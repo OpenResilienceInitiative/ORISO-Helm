@@ -249,9 +249,10 @@ class DevNightlyJournalTest(TestCase):
         wrong_invocation = self.stdout_record(json.dumps(raw), _SYSTEMD_INVOCATION_ID="c" * 32)
         result, read = self.incident_page(([foreign, wrong_boot, wrong_unit, wrong_invocation, valid], False))
         self.assertEqual(result["probe"], dict(expected, detail="Dev nightly specs / Run the Dev spec set (failure)."))
+        self.assertEqual(read.args[0], ("--all",))
         self.assertEqual(read.args[1], (
             "_TRANSPORT=stdout", f"_SYSTEMD_UNIT={DEV_NIGHTLY}",
-            f"_SYSTEMD_INVOCATION_ID={INVOCATION}",
+            f"_BOOT_ID={BOOT}", f"_SYSTEMD_INVOCATION_ID={INVOCATION}",
         ))
         self.assertLessEqual(read.args[2], 2 * reader.PAGE_SIZE)
         self.assertIn("MESSAGE", read.kwargs["fields"].split(","))
