@@ -131,6 +131,11 @@ userService:
 # not run. Before syncing, the operator moves every nginx-class Ingress into the
 # release namespace or off this controller, then applies the stages listed in
 # values-pre-dev.yaml through the installation's own values, verifying each.
+# An installation that sets nginxController.enabled=false and uses its own
+# controller gets only the route changes. That controller must first list
+# Permissions-Policy in global-allowed-response-headers and set
+# limit-req-status-code: "429"; otherwise the routes lose the header and answer
+# 503. Disable snippets and scope its Secret access in its own configuration.
 nginxController:
   # Standard Permissions-Policy header and HTTP 429 instead of snippets.
   useStandardRoutePolicies: true
