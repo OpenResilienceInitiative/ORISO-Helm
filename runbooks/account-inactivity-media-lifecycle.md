@@ -170,20 +170,54 @@ the kubelet pulls by the digest. This supersedes Helm#300's tag-only pin. On
 **Rollout impact.** The image string changes, so the first `helm upgrade` after
 Helm#289 restarts LiveKit once even though the image bytes are the same. With one
 replica, `Recreate` and host networking, ongoing calls drop for about a minute.
-Upgrade outside call hours. The SigNoz preflight in `scripts/check_helm_workload_images.py`
-compares kept images by exact string, so apply this LiveKit change on its own
-first; otherwise it reports `Deployment/livekit` as changed. A `helm rollback` to a
-revision from before Helm#289 restores the tag-only reference.
+Upgrade outside call hours. For Prod, which the hoster runs through ArgoCD,
+agree the sync window with the hoster (or pause auto-sync) before the release
+that carries Helm#289 reaches the tracked revision.
 
-To bump LiveKit, read the new tag's digest from the registry and change both
-parts together:
+**Before the first upgrade after Helm#289.** Where the deploy loads an
+environment overlay (`values-dev.yaml`, and `values-pre-dev.yaml` on top of it,
+or `values-prod.yaml`), the overlay carries the pinned reference and overrides
+any `livekit.image` in the operator's own `values.yaml`. Live Dev's
+`helm deploy.txt` and the SigNoz rollout in `runbooks/signoz-dev.md` load no
+overlay, only the hand-kept `values.yaml`. There, set `livekit.image` in that
+`values.yaml` to the pinned reference above (or delete the line so the chart
+default applies) before upgrading. Otherwise the upgrade stops before touching
+the cluster with `livekit.image must be pinned by digest`.
+
+**SigNoz preflight.** `scripts/check_helm_workload_images.py` compares kept
+images by exact string, so it reports `Deployment/livekit` as changed for any
+revision on either side of Helm#289. A chart upgrade carries every change since
+the deployed revision, so there is no LiveKit-only upgrade. Sequence it instead:
+upgrade to the Helm#289 merge commit (or a later approved commit) with the usual
+command first, then run the SigNoz preflight against that new baseline.
+
+**Rollback.** A `helm rollback` to a revision from before Helm#289 restores the
+tag-only reference; today that is still the same image. It restarts LiveKit
+again, and the next forward upgrade restarts it once more. The SigNoz rollback
+gate (`verify_signoz_rollback`) refuses such a target, because the LiveKit image
+string differs. The supported reversal is a forward upgrade with current pins.
+
+**Bump procedure.** Read the new tag's digest from the registry and confirm that
+the digest resolves:
 
 ```bash
 skopeo inspect --raw docker://docker.io/livekit/livekit-server:vX.Y.Z | sha256sum
+skopeo inspect docker://docker.io/livekit/livekit-server@sha256:<digest>
 ```
 
-On 2026-12-06 it was started locally with all rendered lifecycle CLI flags; it
-accepted them and reported ICE/TCP 7881 and ICE/UDP 7882, as v1.13.5 did.
+Change tag and digest together in every place that holds the reference, or the
+bump is silently overridden or CI fails:
+
+- `values.yaml.default`
+- `values-dev.yaml`, `values-pre-dev.yaml`, `values-prod.yaml`
+- `tests/render_livekit_rtc_test.py` and `tests/render_image_pull_policy_test.py`
+- live Dev's hand-kept `values.yaml`, if it sets `livekit.image`
+
+The chart checks only that a digest is present, not that it belongs to the tag.
+
+LiveKit v1.13.11 was started locally on 2026-12-06 with all rendered lifecycle
+CLI flags; it accepted them and reported ICE/TCP 7881 and ICE/UDP 7882, as
+v1.13.5 did.
 
 The previously configured `docker.io/livekit/livekit-server:v1.13.5` image was checked locally
 with `help-verbose` and `ports` on 2026-09-16. The pulled manifest digest was

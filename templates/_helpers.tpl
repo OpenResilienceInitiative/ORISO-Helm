@@ -20,7 +20,7 @@ kubelet pulls by the digest, so a re-pushed tag cannot change the image.
 {{- define "oriso.digestPinnedImage" -}}
 {{- $valueName := index . 0 -}}
 {{- $image := required (printf "%s must be set" $valueName) (index . 1) | toString -}}
-{{- if not (regexMatch "^[^@[:space:]]+@sha256:[0-9a-f]{64}$" $image) -}}
+{{- if not (regexMatch "^[a-z0-9][^@[:space:]]*[^@:/[:space:]]@sha256:[0-9a-f]{64}$" $image) -}}
 {{- fail (printf "%s must be pinned by digest, e.g. repo:v1.2.3@sha256:<64 hex>; got %q. Resolve the tag's digest from the registry and append it." $valueName $image) -}}
 {{- end -}}
 {{- $image -}}

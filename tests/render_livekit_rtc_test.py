@@ -138,10 +138,11 @@ class LivekitRtcRenderTest(unittest.TestCase):
                 self.assertEqual(livekit_image(render("-f", os.path.join(CHART_DIR, overlay))), expected)
 
     def test_overlays_pin_the_image_over_an_operator_values_yaml(self):
-        # Deploys load the operator's own, git-ignored values.yaml (a copy of
-        # values.yaml.default made before Helm#289, so tag-only) and then the
-        # environment overlay. The overlay must carry the pin, or the first
-        # upgrade after Helm#289 fails to render on every environment.
+        # Deploys that use an overlay load the operator's own, git-ignored
+        # values.yaml (a copy of values.yaml.default made before Helm#289, so
+        # tag-only) and then the overlay, which must carry the pin. Live Dev's
+        # `helm deploy.txt` loads no overlay; its values.yaml must be updated by
+        # hand (runbooks/account-inactivity-media-lifecycle.md).
         stale = "docker.io/livekit/livekit-server:v1.13.11"
         expected = "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as operator_values:
@@ -158,7 +159,9 @@ class LivekitRtcRenderTest(unittest.TestCase):
     def test_image_without_digest_is_refused(self):
         for image in ("docker.io/livekit/livekit-server:v1.13.11",
                       "docker.io/livekit/livekit-server:v1.13.11@sha256:abc",
-                      "docker.io/livekit/livekit-server@sha256:" + "A" * 64):
+                      "docker.io/livekit/livekit-server@sha256:" + "A" * 64,
+                      "docker.io/livekit/livekit-server:@sha256:" + "0" * 64,
+                      ":@sha256:" + "0" * 64):
             with self.subTest(image=image):
                 result = helm("--set-string", f"livekit.image={image}")
                 self.assertNotEqual(result.returncode, 0)
