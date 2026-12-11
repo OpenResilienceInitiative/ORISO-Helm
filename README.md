@@ -226,7 +226,9 @@ SigNoz OTLP gateway in production
 The private mode does not accept the infrastructure collector or browser
 metrics, so those producers stay off in production. An explicitly configured
 independent `global.observability.otlpCollectorHost` can receive Java export
-with the bundled collector still dormant.
+with the bundled collector still dormant; the chart cannot check that
+collector, so it must apply an equivalent reviewed redaction policy before
+production export points at it.
 
 Production activation requires a verified privacy pipeline on the current
 collector, retention, backup and restore, and authenticated UI access. The

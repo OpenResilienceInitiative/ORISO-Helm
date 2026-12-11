@@ -151,18 +151,26 @@ class SigNozExposureDefaults(unittest.TestCase):
             yaml.safe_dump(lower, inherited)
             inherited.flush()
             self.assert_private_preparation(render(inherited_values=inherited.name))
-            # The infrastructure collector needs a running standard-mode
-            # collector, which production now refuses (Helm#497), so the
-            # inherited Dev receivers cannot reach a production render.
-            process = render_process(
-                PROD_OVERLAY,
+            infrastructure = (
                 "--set", "signoz.otelCollector.replicaCount=1",
                 "--set", "signozCollector.enabled=true",
                 "--set-string", "signozCollector.clusterName=production-render",
-                inherited_values=inherited.name,
             )
+            # The infrastructure collector needs a running standard-mode
+            # collector, which production refuses (Helm#497).
+            process = render_process(PROD_OVERLAY, *infrastructure, inherited_values=inherited.name)
             self.assertNotEqual(process.returncode, 0)
             self.assertIn(STANDARD_MODE_REFUSAL, process.stderr)
+            # The production overlay still drops the inherited Dev receivers;
+            # a non-production label lets that part of the overlay render.
+            docs = render(
+                PROD_OVERLAY, *infrastructure,
+                "--set-string", "global.observability.deploymentEnvironment=receiver-check",
+                inherited_values=inherited.name,
+            )
+            config = configmap_data(docs, f"{RELEASE}-k8s-infra-otel-deployment")
+            collector = yaml.safe_load(config["otel-deployment-config.yaml"])
+            self.assertNotIn("prometheus/oriso-ingress-nginx", collector["receivers"])
 
     def test_local_java_export_fails_when_the_bundled_collector_is_dormant(self):
         for host in ("", f"{COLLECTOR}:4318", f"{COLLECTOR}.default.svc.cluster.local.:4318"):
@@ -192,6 +200,11 @@ class SigNozExposureDefaults(unittest.TestCase):
             ("--set", "global.observability.otlpEnabled=true", "--set", "signoz.otelCollector.replicaCount=2"),
             # An empty replicas field makes Kubernetes start one replica.
             ("--set", "signoz.otelCollector.replicaCount=null"),
+            # Other spellings of the production label are guarded too.
+            ("--set-string", "global.observability.deploymentEnvironment=Production",
+             "--set", "signoz.otelCollector.replicaCount=1"),
+            ("--set-string", "global.observability.deploymentEnvironment= prod ",
+             "--set", "signoz.otelCollector.replicaCount=1"),
         ):
             with self.subTest(settings=settings):
                 process = render_process(PROD_OVERLAY, *settings)
@@ -200,9 +213,18 @@ class SigNozExposureDefaults(unittest.TestCase):
                 self.assertIn("Helm#497", process.stderr)
 
     def test_production_refuses_the_otlp_gateway(self):
-        process = render_process(PROD_OVERLAY, "--set", "signoz.signoz-otel-gateway.enabled=true")
-        self.assertNotEqual(process.returncode, 0)
-        self.assertIn("signoz-otel-gateway must stay disabled in production", process.stderr)
+        # Helm enables the subchart for any condition that is not boolean false.
+        for settings in (
+            ("--set", "signoz.signoz-otel-gateway.enabled=true"),
+            ("--set", "signoz.signoz-otel-gateway.enabled=null"),
+            ("--set", "signoz.signoz-otel-gateway.enabled=0"),
+            ("--set-string", "signoz.signoz-otel-gateway.enabled="),
+            ("--set", "signoz.signoz-otel-gateway=null"),
+        ):
+            with self.subTest(settings=settings):
+                process = render_process(PROD_OVERLAY, *settings)
+                self.assertNotEqual(process.returncode, 0)
+                self.assertIn("signoz-otel-gateway.enabled must be false in production", process.stderr)
 
     def test_explicit_local_export_and_receiver_keep_ingress_off(self):
         # The synthetic policy admits only its rehearsal sender; a real
