@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Topics are always on; no hidden server switch (ORISO-Frontend#2926).
+
+Frank decided on 11 Dec 2026 that the tenant switches "Themen nutzen" and "Themen in der
+Registrierung" leave the Träger admin and the registration topic filter is always on.
+The chart no longer offers a values key for it (`global.topicsEnabled` fed UserService,
+`global.featureTopicsEnabled` fed AgencyService). `FEATURE_TOPICS_ENABLED` stays as a fixed
+literal "true" for both services: images that still read `feature.topics.enabled` (UserService's
+code default is `false`) keep topics on, a rollback to such an image cannot switch topics off,
+and images without the property ignore it. Drop the literal once no environment can run an image
+that reads the property. `TOPIC_ENRICHMENT_ENABLED` is removed: AgencyService never read it.
+The seeded tenants carry both topic settings as `true`.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+
+import yaml
+
+CHART_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KEY = "FEATURE_TOPICS_ENABLED"
+OVERLAYS = ((), ("values-dev.yaml",), ("values-dev.yaml", "values-pre-dev.yaml"), ("values-prod.yaml",))
+
+
+def render(*overlays: str) -> list[dict]:
+    command = [
+        "helm", "template", "topics-always-on-test", CHART_DIR,
+        "-f", os.path.join(CHART_DIR, "values.yaml.default"),
+        "-f", os.path.join(CHART_DIR, "tests/fixtures/values-render-domain.yaml"),
+        "-f", os.path.join(CHART_DIR, "secrets.yaml.default"),
+        "-f", os.path.join(CHART_DIR, "tests/fixtures/render-required-secrets.yaml"),
+        "--set-string", "userService.smtpUser=smtp-canary-user",
+        "--set-string", "userService.smtpPassword=smtp-canary-password",
+    ]
+    for overlay in overlays:
+        command += [overlay] if overlay.startswith("--") or "=" in overlay else ["-f", os.path.join(CHART_DIR, overlay)]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    return [doc for doc in yaml.safe_load_all(result.stdout) if isinstance(doc, dict)]
+
+
+def named(documents: list[dict], kind: str, name: str) -> dict:
+    return next(
+        doc for doc in documents
+        if doc.get("kind") == kind and doc.get("metadata", {}).get("name") == name
+    )
+
+
+def test_topics_are_fixed_on_for_both_services() -> None:
+    for overlays in OVERLAYS:
+        documents = render(*overlays)
+        for service in ("agencyservice", "userservice"):
+            config = named(documents, "ConfigMap", f"{service}-configmap-env")["data"]
+            assert config.get(KEY) == "true", f"{service}: {KEY} must be a fixed true ({overlays})"
+            assert "TOPIC_ENRICHMENT_ENABLED" not in config, f"{service}: dead TOPIC_ENRICHMENT_ENABLED"
+
+
+def test_topics_cannot_be_switched_off_by_values() -> None:
+    documents = render("values-dev.yaml", "--set-string", "global.topicsEnabled=false",
+                       "--set-string", "global.featureTopicsEnabled=false")
+    for service in ("agencyservice", "userservice"):
+        config = named(documents, "ConfigMap", f"{service}-configmap-env")["data"]
+        assert config.get(KEY) == "true", f"{service}: a values key still switches topics off"
+
+
+def test_seeded_tenants_have_topics_on() -> None:
+    for seed in ("charts/mariadb/sql-schemas/tenantservice-schema.sql", "files/tenant-bootstrap.sql"):
+        with open(os.path.join(CHART_DIR, seed), encoding="utf-8") as handle:
+            text = handle.read().replace('\\"', '"')
+        for key in ("featureTopicsEnabled", "topicsInRegistrationEnabled"):
+            assert f'"{key}":false' not in text, f"{seed} seeds {key} false"
+
+
+def test_values_no_longer_declare_the_switch() -> None:
+    for values_file in ("values.yaml.default", "values-dev.yaml", "values-pre-dev.yaml", "values-prod.yaml"):
+        with open(os.path.join(CHART_DIR, values_file), encoding="utf-8") as handle:
+            values = yaml.safe_load(handle) or {}
+        global_values = values.get("global") or {}
+        for key in ("topicsEnabled", "featureTopicsEnabled"):
+            assert key not in global_values, f"{values_file} still declares global.{key}"
+
+
+if __name__ == "__main__":
+    test_topics_are_fixed_on_for_both_services()
+    test_topics_cannot_be_switched_off_by_values()
+    test_values_no_longer_declare_the_switch()
+    test_seeded_tenants_have_topics_on()
+    print("topics always on: ok")
