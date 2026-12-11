@@ -531,7 +531,13 @@ livekit:
   # hostNetwork ports — the replica must fully terminate before its replacement starts.
   deploymentStrategy: Recreate
   terminationGracePeriodSeconds: 60
-  image: "docker.io/livekit/livekit-server:v1.13.11"
+  # Release tag for people, OCI index digest for the runtime (Helm#289). Kubernetes
+  # pulls by the digest, so a re-pushed tag cannot change what a rollout starts.
+  # The chart refuses a LiveKit image without a digest. When you bump the tag,
+  # replace the digest with the one the registry returns for the new tag, here and
+  # in values-dev.yaml, values-pre-dev.yaml, values-prod.yaml and the two LiveKit
+  # render tests (runbooks/account-inactivity-media-lifecycle.md lists the steps).
+  image: "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"
   # Optional private signed-webhook receiver. Empty uses the chart's upstream
   # MatrixRTC authorization Service in the same namespace.
   legacyWebhookUrl: ""

@@ -81,7 +81,7 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          image: {{ include "oriso.immutableImage" (list "livekit.image" .Values.livekit.image) | quote }}
+          image: {{ include "oriso.digestPinnedImage" (list "livekit.image" .Values.livekit.image) | quote }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           args:
             - --config

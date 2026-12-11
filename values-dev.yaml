@@ -496,6 +496,12 @@ elementCall:
     limits: { cpu: 200m, memory: 64Mi }
 
 livekit:
+  # Helm#289: the pin lives here too, because deploys that use this overlay load
+  # the operator's own, git-ignored values.yaml (tag-only before Helm#289) first.
+  # This overlay therefore owns livekit.image: a LiveKit set in values.yaml is
+  # overridden. Keep it equal to values.yaml.default; tests/render_livekit_rtc_test.py
+  # checks it. Live Dev's `helm deploy.txt` loads no overlay (see the runbook).
+  image: "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"
   resources:
     requests: { cpu: 200m, memory: 128Mi }
     limits: { cpu: 3, memory: 512Mi }
