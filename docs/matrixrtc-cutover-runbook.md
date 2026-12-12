@@ -124,11 +124,13 @@ device as seen (`matrixrtcAuth.membershipTokenKeepalive`, on by default).
   into the `matrix-membership-token` key of `matrixrtc-auth-secrets`, without
   putting it in shell history. If `matrixrtcAuth.membershipToken` is set in the
   installation's secrets values, Helm renders that value over the Secret: put
-  the new token there instead. Then restart
+  the new token there instead and apply it with the normal release upgrade
+  (editing the values file alone changes nothing in the cluster). Then restart
   `deployment/matrixrtc-auth-policy-gateway` and run the check above again.
 - A `helm rollback` to a revision older than the rotation writes that
   revision's token back into the Secret. After such a rollback, write the
-  current token again and run the check.
+  current token again, restart `deployment/matrixrtc-auth-policy-gateway` and
+  run the check.
 
 ## Rollback
 
