@@ -132,6 +132,11 @@ kubectl -n "$NAMESPACE" get secret userservice-appointment-key -o jsonpath='{.da
 # ["master-key","master-key-id"]   — never print the values
 ```
 
+Before first activation, complete the reminder claim cutover and arrange the
+one-time Recreate rollout that drains readers without a key. Confirm all
+replicas can decrypt and restore the rolling strategy afterwards. Follow the
+[three rollout steps](personal-reminder-claims.md).
+
 After the rollout, the table `appointment_data_key` holds one row per tenant that
 wrote an encrypted appointment; `wrapped_key` is binary and `master_key_id` equals
 the id above.
