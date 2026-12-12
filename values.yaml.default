@@ -4,6 +4,9 @@ cert-manager:
   enabled: true
   # Supply the ACME account contact in environment values for a new installation.
   acmeEmail: ""
+  # IngressClass of the HTTP-01 solver Ingress. Change to the Traefik class only
+  # when Traefik serves the public HTTP traffic (docs/traefik-migration.md).
+  http01IngressClass: "nginx"
 
 global:
   # PriorityClass for the stateful data stores (MariaDB), Helm#576. Empty name
@@ -519,7 +522,13 @@ livekit:
   # hostNetwork ports — the replica must fully terminate before its replacement starts.
   deploymentStrategy: Recreate
   terminationGracePeriodSeconds: 60
-  image: "docker.io/livekit/livekit-server:v1.13.11"
+  # Release tag for people, OCI index digest for the runtime (Helm#289). Kubernetes
+  # pulls by the digest, so a re-pushed tag cannot change what a rollout starts.
+  # The chart refuses a LiveKit image without a digest. When you bump the tag,
+  # replace the digest with the one the registry returns for the new tag, here and
+  # in values-dev.yaml, values-pre-dev.yaml, values-prod.yaml and the two LiveKit
+  # render tests (runbooks/account-inactivity-media-lifecycle.md lists the steps).
+  image: "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"
   # Optional private signed-webhook receiver. Empty uses the chart's upstream
   # MatrixRTC authorization Service in the same namespace.
   legacyWebhookUrl: ""
@@ -747,6 +756,42 @@ userService:
   # tenant only after the live call test proves that revoking access cuts the call.
   calendarGroups:
     matrixIdentityTenants: ""
+  # UserService#1880, ADR-042 §2: deletion of old appointment data. The job ships
+  # enabled; dryRun only counts per table. Switch dryRun off per environment after a
+  # dry run there showed plausible counts. Periods are UserService defaults (90/30 days).
+  appointmentRetention:
+    dryRun: true
+  # First deploy a claims-aware UserService on every replica with this switch off.
+  # Pin the current statistics HMAC value in a separate Secret before activating
+  # the one-way cutover. See runbooks/personal-reminder-claims.md.
+  personalReminders:
+    opaqueClaims: false
+    existingSecret:
+      name: ""
+      key: hmac-key
+  # UserService#1880, ADR-042 §4: field encryption of appointment times. The master
+  # key lives ONLY in an existing Kubernetes Secret created per environment outside
+  # Helm and Git (runbooks/appointment-encryption-master-key.md); it is never a chart
+  # value. Back it up apart from the database backups: losing it loses every
+  # encrypted appointment. A one-way rollout gate, not a test toggle: enable it once
+  # that Secret and its backup exist, and never switch it off again (UserService
+  # refuses to read sealed rows without the key).
+  appointmentEncryption:
+    enabled: false
+    # First activation uses Recreate. Once all serving replicas can decrypt,
+    # set this true to restore ordinary rolling updates (strategy-only change).
+    readersReady: false
+    existingSecret:
+      name: ""
+      masterKeyKey: "master-key"
+      masterKeyIdKey: "master-key-id"
+      # Optional keys in the same Secret, set only while changing the master key.
+      previousMasterKeyKey: "previous-master-key"
+      previousMasterKeyIdKey: "previous-master-key-id"
+    # Yearly rotation of the per-tenant data keys; on suspicion of a leak set
+    # rotateBefore to the current UTC instant (e.g. 2026-12-07T10:00:00Z).
+    rotationPeriod: "P365D"
+    rotateBefore: ""
   # Provision/rotate this existing Secret outside anonymous requests before enabling
   # the new identity suggestions UI. Without it, suggestions fail closed with 503.
   # The Synapse credential has admin privileges; the lookup code uses only GET.
@@ -873,6 +918,29 @@ nginxController:
   # See docs/ingress-controller-scope.md for staged upgrades of existing controllers.
   scopeToReleaseNamespace: false
   keepBothRbacScopes: false
+
+# Opt-in Traefik routes next to ingress-nginx (ORISO-Helm#667, docs/traefik-migration.md).
+# Renders traefik.io/v1alpha1 IngressRoutes and Middlewares for global.domainName;
+# the Traefik controller itself (v3.3+, with its CRDs) is installed separately.
+# NGINX keeps serving live traffic until DNS or the load balancer points at Traefik.
+traefik:
+  enabled: false
+  # Entry point names of the Traefik installation.
+  entryPoints:
+    web: web
+    websecure: websecure
+  # Added to every Traefik resource. Set the Traefik kubernetesCRD provider's
+  # labelSelector to match, so only the intended Traefik instance serves them.
+  routeLabels:
+    ingress.oriso.org/controller: traefik
+  # ingress-nginx's default proxy-body-size, applied to routes without their own limit.
+  defaultMaxBodySize: "1m"
+  # Traefik pods admitted by the Keycloak, application and MatrixRTC NetworkPolicies.
+  # Empty namespace means the release namespace only.
+  controller:
+    namespace: "traefik"
+    podLabels:
+      app.kubernetes.io/name: traefik
 
 # IP anonymization proxy — replaces X-Real-IP/X-Forwarded-For with a
 # session-scoped UUID so no ORISO backend ever sees a real client IP.

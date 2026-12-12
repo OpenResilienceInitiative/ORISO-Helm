@@ -78,7 +78,7 @@ spec:
       containers:
         - name: livekit
           resources: {{- include "oriso.resources" (dict "root" $ "name" "livekit" "values" .Values.livekit.resources) | nindent 12 }}
-          image: {{ include "oriso.immutableImage" (list "livekit.image" .Values.livekit.image) | quote }}
+          image: {{ include "oriso.digestPinnedImage" (list "livekit.image" .Values.livekit.image) | quote }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           args:
             - --config

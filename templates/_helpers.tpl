@@ -12,6 +12,20 @@ scripts/cutover-release-preflight.py, not by a plain `helm upgrade`.
 {{- required (printf "%s must be set" $valueName) (index . 1) -}}
 {{- end -}}
 
+{{/*
+Image reference that must carry a registry digest (Helm#289), e.g.
+"repo:v1.2.3@sha256:<64 hex>". The tag is optional and kept for people; the
+kubelet pulls by the digest, so a re-pushed tag cannot change the image.
+*/}}
+{{- define "oriso.digestPinnedImage" -}}
+{{- $valueName := index . 0 -}}
+{{- $image := required (printf "%s must be set" $valueName) (index . 1) | toString -}}
+{{- if not (regexMatch "^[a-z0-9][^@[:space:]]*[^@:/[:space:]]@sha256:[0-9a-f]{64}$" $image) -}}
+{{- fail (printf "%s must be pinned by digest, e.g. repo:v1.2.3@sha256:<64 hex>; got %q. Resolve the tag's digest from the registry and append it." $valueName $image) -}}
+{{- end -}}
+{{- $image -}}
+{{- end -}}
+
 {{/* Name of the private Service for the upstream MatrixRTC authorization deployment. */}}
 {{- define "oriso.matrixrtcAuthorizationServiceName" -}}
 matrixrtc-authorization-service

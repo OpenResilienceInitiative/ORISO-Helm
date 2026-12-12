@@ -68,6 +68,25 @@ the release namespace always stays.
     matchLabels:
       app.kubernetes.io/name: ingress-nginx
       app.kubernetes.io/component: controller
+{{- include "oriso.traefik.controllerPeer" . }}
+{{- end -}}
+
+{{/*
+Traefik controller pods (traefik.controller), added next to ingress-nginx while
+traefik.enabled is on (ORISO-Helm#667). Their namespace or the release namespace.
+*/}}
+{{- define "oriso.traefik.controllerPeer" -}}
+{{- if eq (include "oriso.traefik.enabled" .) "true" }}
+{{- $controller := .Values.traefik.controller | default dict }}
+- namespaceSelector:
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values: {{ list ($controller.namespace | default .Release.Namespace) .Release.Namespace | uniq | toJson }}
+  podSelector:
+    matchLabels:
+      {{- toYaml $controller.podLabels | nindent 6 }}
+{{- end }}
 {{- end -}}
 
 {{/*

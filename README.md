@@ -154,7 +154,11 @@ helm upgrade --install caritas ./ -n caritas --create-namespace \
 
 Overlays only change *test friction* and per-environment wiring. **Encryption is
 never toggled** — there is no dev "encryption off" mode by design (see
-`docs/infrastructure-report-2026-07.md` §7).
+`docs/infrastructure-report-2026-07.md` §7). The one exception is the appointment
+field encryption of ADR-042 (`userService.appointmentEncryption.enabled`): a one-way
+rollout gate that stays off only until the environment's master key Secret and its
+backup exist, and is never switched off afterwards
+([runbook](runbooks/appointment-encryption-master-key.md)).
 
 ### Container resources
 
@@ -226,6 +230,14 @@ The remaining snippets are migrated under
 [Helm #536](https://github.com/OpenResilienceInitiative/ORISO-Helm/issues/536).
 Until that work makes snippet disabling possible, setting the new option to
 `false` restores the legacy per-route annotations.
+
+### Traefik next to ingress-nginx
+
+`traefik.enabled: true` adds Traefik IngressRoutes and Middlewares for the same
+host while ingress-nginx keeps serving live traffic, and admits the Traefik pods
+in the Keycloak, application and MatrixRTC NetworkPolicies. Off by default. See
+[docs/traefik-migration.md](docs/traefik-migration.md) for prerequisites, side by
+side testing, cutover, rollback and limitations.
 
 ### SigNoz by environment
 

@@ -21,9 +21,13 @@ from render_signoz_k8s_infra_test import env_by_name, find
 RELEASE = "required-public-urls"
 UI = f"{RELEASE}-signoz"
 COLLECTOR = f"{UI}-otel-collector"
+# Public SigNoz routes without snippets go through this gateway (ORISO-Helm#536).
+GATEWAY = f"{UI}-route-gateway"
 UI_INGRESS = f"{UI}-ingress"
 RUM_INGRESS = f"{UI}-rum-ingress"
 E2E_INGRESS = f"{UI}-e2e-ingress"
+# The gateway's /signoz -> /signoz/ redirect, which replaces the UI snippet.
+REDIRECT_INGRESS = f"{UI}-slash-redirect"
 EXPORT_FLAGS = (
     "MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED",
     "MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED",
@@ -57,7 +61,7 @@ def signoz_ingresses(docs):
         backends = [spec.get("defaultBackend", {})]
         for rule in spec.get("rules", []):
             backends.extend(path["backend"] for path in rule.get("http", {}).get("paths", []))
-        if any(backend.get("service", {}).get("name") in (UI, COLLECTOR) for backend in backends):
+        if any(backend.get("service", {}).get("name") in (UI, COLLECTOR, GATEWAY) for backend in backends):
             yield item["metadata"]["name"]
 
 
@@ -101,6 +105,8 @@ class SigNozExposureDefaults(unittest.TestCase):
                 f"{UI}-otel-agent", f"{UI}-otel-cluster", "db-monitoring-reconcile", f"{UI}-observability",
             )
             or "signoz-otel-gateway" in doc["metadata"]["name"]
+            # The overlay prepares the route gateway; it renders only with a public route.
+            or doc["metadata"]["name"].startswith(GATEWAY)
             for doc in docs
         ))
 
@@ -188,7 +194,7 @@ class SigNozExposureDefaults(unittest.TestCase):
         docs = render(PROD_OVERLAY, "--set", "signoz.orisoIngress.enabled=true")
         self.assert_export_flags(docs, "false")
         self.assertEqual(find(docs, "Deployment", COLLECTOR)["spec"]["replicas"], 0)
-        self.assertEqual(list(signoz_ingresses(docs)), [UI_INGRESS])
+        self.assertCountEqual(signoz_ingresses(docs), [UI_INGRESS, REDIRECT_INGRESS])
 
     def test_dev_retains_default_export_and_ui(self):
         docs = render("values-dev.yaml")
@@ -228,12 +234,13 @@ class SigNozExposureDefaults(unittest.TestCase):
                     rum = find(docs, "Ingress", RUM_INGRESS)["spec"]["rules"][0]["http"]["paths"][0]
                     self.assertEqual(rum["path"], "/signoz-rum/v1/metrics")
                     self.assertEqual(rum["pathType"], "Exact")
-                    self.assertEqual(rum["backend"]["service"], {"name": COLLECTOR, "port": {"number": 4319}})
+                    # Pre-Dev serves RUM through the snippet-free gateway (ORISO-Helm#536).
+                    self.assertEqual(rum["backend"]["service"], {"name": GATEWAY, "port": {"name": "http"}})
 
     def test_explicit_predev_ui_opt_in_preserves_rum(self):
         docs = render("values-pre-dev.yaml", "--set", "signoz.orisoIngress.enabled=true")
         self.assert_export_flags(docs, "true")
-        self.assertCountEqual(signoz_ingresses(docs), [UI_INGRESS, RUM_INGRESS])
+        self.assertCountEqual(signoz_ingresses(docs), [UI_INGRESS, REDIRECT_INGRESS, RUM_INGRESS])
 
     def test_explicitly_disabling_ui_preserves_the_separate_rum_ingress(self):
         docs = render("values-dev.yaml", "--set", "signoz.orisoIngress.enabled=false")
