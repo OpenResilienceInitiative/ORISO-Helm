@@ -772,6 +772,14 @@ userService:
   # dry run there showed plausible counts. Periods are UserService defaults (90/30 days).
   appointmentRetention:
     dryRun: true
+  # First deploy a claims-aware UserService on every replica with this switch off.
+  # Pin the current statistics HMAC value in a separate Secret before activating
+  # the one-way cutover. See runbooks/personal-reminder-claims.md.
+  personalReminders:
+    opaqueClaims: false
+    existingSecret:
+      name: ""
+      key: hmac-key
   # UserService#1880, ADR-042 §4: field encryption of appointment times. The master
   # key lives ONLY in an existing Kubernetes Secret created per environment outside
   # Helm and Git (runbooks/appointment-encryption-master-key.md); it is never a chart
@@ -781,6 +789,9 @@ userService:
   # refuses to read sealed rows without the key).
   appointmentEncryption:
     enabled: false
+    # First activation uses Recreate. Once all serving replicas can decrypt,
+    # set this true to restore ordinary rolling updates (strategy-only change).
+    readersReady: false
     existingSecret:
       name: ""
       masterKeyKey: "master-key"

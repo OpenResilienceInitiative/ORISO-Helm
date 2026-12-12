@@ -66,6 +66,8 @@ def test_on_reads_the_key_from_the_existing_secret_only() -> None:
         render(
             "userService.appointmentEncryption.enabled=true",
             "userService.appointmentEncryption.existingSecret.name=userservice-appointment-key",
+            "userService.personalReminders.opaqueClaims=true",
+            "userService.personalReminders.existingSecret.name=reminder-key",
         )
     )
     env = userservice_env(docs)
@@ -94,6 +96,8 @@ def test_the_previous_master_key_is_an_optional_ref_into_the_same_secret() -> No
             render(
                 "userService.appointmentEncryption.enabled=true",
                 "userService.appointmentEncryption.existingSecret.name=userservice-appointment-key",
+                "userService.personalReminders.opaqueClaims=true",
+                "userService.personalReminders.existingSecret.name=reminder-key",
             )
         )
     )
