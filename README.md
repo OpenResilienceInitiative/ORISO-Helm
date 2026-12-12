@@ -195,8 +195,10 @@ jobResources:
 **Sizing.** Measured on Dev, 25 Nov - 3 Dec 2026. The requests are the p99
 of CPU and memory. The memory limit is at least 1.25x the 7-day peak.
 
-**No CPU limit, on purpose**, for the Java services, Keycloak, MariaDB,
-MongoDB, matrix-postgres, ClickHouse, ZooKeeper, Synapse and LiveKit. They burst
+**No CPU limit by default, on purpose**, for the Java services, Keycloak, MariaDB,
+MongoDB, matrix-postgres, ClickHouse, ZooKeeper, Synapse and LiveKit. (One overlay
+exception: `values-dev.yaml` keeps MariaDB Guaranteed at 500m/1Gi requests and
+limits, see #691.) They burst
 to 1-2.6 cores at startup or under load. CPU is compressible, so a CFS cap only
 slows startup and request latency; it never prevents an OOM kill. Synapse was
 throttled at a 500m limit on 21 Nov 2026 and MatrixRTC calls failed behind it.
