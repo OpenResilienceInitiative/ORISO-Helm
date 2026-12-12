@@ -210,7 +210,13 @@ data:
   MATRIX_GROUP_PARTICIPATION_HISTORY_URL: "http://matrix-group-history:8801/oriso-internal/group-participation-history"
   MATRIX_API_URL: {{ .Values.matrix.matrixApiUrl }}
   MATRIX_SERVER_NAME: {{ .Values.matrix.matrixServerName }}
-  MATRIX_ENCRYPTION_ENABLED: {{ .Values.userService.matrixEncryptionEnabled | default "true" | quote }}
+  {{- /* Q6 (ORISO-Frontend#2337): an off switch would create every new counselling room unencrypted. */}}
+  {{- $matrixEncryptionRaw := .Values.userService.matrixEncryptionEnabled }}
+  {{- $matrixEncryption := ternary "true" (toString $matrixEncryptionRaw) (kindIs "invalid" $matrixEncryptionRaw) }}
+  {{- if ne $matrixEncryption "true" }}
+  {{- fail (printf "userService.matrixEncryptionEnabled must be \"true\" (got %q): Matrix room encryption cannot be switched off (ORISO-Frontend#2337)" $matrixEncryption) }}
+  {{- end }}
+  MATRIX_ENCRYPTION_ENABLED: {{ $matrixEncryption | quote }}
   MATRIX_MIGRATION_ENABLED: "true"
   # ADR-020 P2 feed-update signal. After a row is persisted into a recipient's Activity-Timeline
   # feed, UserService nudges their clients with a content-free Matrix to-device event so the feed
