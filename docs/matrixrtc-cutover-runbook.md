@@ -114,15 +114,21 @@ that long together with its token, and every call is then refused with
 `/_matrix/client/v3/account/whoami` with the token once a day, which marks the
 device as seen (`matrixrtcAuth.membershipTokenKeepalive`, on by default).
 
-- After a deploy, run it once and check that it succeeds:
-  `kubectl -n caritas create job --from=cronjob/matrixrtc-membership-token-keepalive keepalive-check`.
-- A failed run means the token is unusable. With `M_UNKNOWN_TOKEN` in its log,
-  log in as `matrixrtcAuth.membershipReaderUserId` with the reader password
-  (`POST /_matrix/client/v3/login`), write the new access token into the
-  `matrix-membership-token` key of `matrixrtc-auth-secrets` without putting it
-  in shell history or a values file, and restart
-  `deployment/matrixrtc-auth-policy-gateway`. Later Helm upgrades keep the
-  Secret's token.
+- After a deploy, run it once and read its log:
+  `kubectl -n caritas create job --from=cronjob/matrixrtc-membership-token-keepalive "keepalive-check-$(date +%s)"`,
+  then `kubectl -n caritas logs job/<that name>`.
+- A failed run needs its log read. Synapse being unreachable fails it too and
+  needs no rotation. Only `HTTP 401` with `M_UNKNOWN_TOKEN` means the token is
+  revoked: log in as `matrixrtcAuth.membershipReaderUserId` with the reader
+  password (`POST /_matrix/client/v3/login`) and write the new access token
+  into the `matrix-membership-token` key of `matrixrtc-auth-secrets`, without
+  putting it in shell history. If `matrixrtcAuth.membershipToken` is set in the
+  installation's secrets values, Helm renders that value over the Secret: put
+  the new token there instead. Then restart
+  `deployment/matrixrtc-auth-policy-gateway` and run the check above again.
+- A `helm rollback` to a revision older than the rotation writes that
+  revision's token back into the Secret. After such a rollback, write the
+  current token again and run the check.
 
 ## Rollback
 

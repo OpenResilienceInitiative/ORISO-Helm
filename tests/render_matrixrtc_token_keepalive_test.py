@@ -127,8 +127,13 @@ class MatrixRtcTokenKeepaliveRenderTest(unittest.TestCase):
         # A manual token set in values must never reach the CronJob spec.
         docs = render("--set-string", f"matrixrtcAuth.membershipToken={CANARY_TOKEN}")
         self.assertNotIn(CANARY_TOKEN, yaml.safe_dump(keepalive(docs)))
-        args = container(self.cronjob).get("args") or []
-        self.assertFalse(any("MATRIX_MEMBERSHIP_TOKEN" in arg for arg in args), args)
+        # curl gets the header on stdin, never the token in its argument list.
+        self.assertNotIn("args", container(self.cronjob))
+        script = container(self.cronjob)["command"][2]
+        self.assertIn("--header @-", script)
+        for line in script.splitlines():
+            if "MATRIX_MEMBERSHIP_TOKEN" in line:
+                self.assertNotIn("curl", line)
 
     def test_pod_is_hardened_with_resources(self):
         pod = pod_spec(self.cronjob)
@@ -215,8 +220,8 @@ class MatrixRtcTokenKeepaliveRenderTest(unittest.TestCase):
 
     def test_switches(self):
         self.assertIsNone(keepalive(render("--set", "matrixrtcAuth.membershipTokenKeepalive.enabled=false")))
-        # No reader at all: no bootstrap and no manual token.
-        self.assertIsNone(keepalive(render("--set", "matrixrtcAuth.bootstrap.enabled=false")))
+        # Bootstrap off later: the gateway keeps using the token already in the Secret.
+        self.assertIsNotNone(keepalive(render("--set", "matrixrtcAuth.bootstrap.enabled=false")))
         # An operator-supplied token is kept alive as well.
         self.assertIsNotNone(keepalive(render(
             "--set", "matrixrtcAuth.bootstrap.enabled=false",
@@ -226,6 +231,10 @@ class MatrixRtcTokenKeepaliveRenderTest(unittest.TestCase):
         failed = run_helm("--set-string", "matrixrtcAuth.membershipTokenKeepalive.enabled=yes")
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("membershipTokenKeepalive.enabled must be a boolean", failed.stderr)
+        # `membershipTokenKeepalive: false` must not silently mean "on".
+        failed = run_helm("--set", "matrixrtcAuth.membershipTokenKeepalive=false")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("membershipTokenKeepalive must be a map", failed.stderr)
 
     def test_installation_values_without_the_block_still_keep_the_token(self):
         # Operators deploy with their own values.yaml (from an older values.yaml.default),
@@ -253,10 +262,11 @@ class MatrixRtcTokenKeepaliveRenderTest(unittest.TestCase):
         self.assertIn("resources", container(cronjob))
 
     def test_every_environment_overlay_keeps_it_on(self):
-        for overlay in ("values-dev.yaml", "values-pre-dev.yaml", "values-prod.yaml"):
-            with self.subTest(overlay=overlay):
-                docs = render("-f", os.path.join(CHART_DIR, overlay))
-                self.assertIsNotNone(keepalive(docs), overlay)
+        # Pre-Dev deploys values-dev.yaml and then values-pre-dev.yaml.
+        for overlays in (("values-dev.yaml",), ("values-dev.yaml", "values-pre-dev.yaml"), ("values-prod.yaml",)):
+            with self.subTest(overlays=overlays):
+                args = [arg for overlay in overlays for arg in ("-f", os.path.join(CHART_DIR, overlay))]
+                self.assertIsNotNone(keepalive(render(*args)), overlays)
 
 
 def pod_spec_labels(cronjob: dict) -> dict:

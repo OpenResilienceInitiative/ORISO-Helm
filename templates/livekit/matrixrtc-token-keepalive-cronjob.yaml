@@ -8,14 +8,20 @@ together with their tokens. Without use, a quiet period longer than that limit
 would revoke the token, and every call would then be refused (M_UNKNOWN_TOKEN)
 while all pods look healthy. Once a day this job calls /account/whoami with the
 token: Synapse records every authenticated request in devices.last_seen, so the
-device stays. A revoked or unreadable token fails the job, so the failure shows
-up before the next call does. Rotation: docs/matrixrtc-cutover-runbook.md.
+device stays. A revoked or unreadable token fails the job (a failed Job in the
+namespace) instead of staying invisible. Rotation: docs/matrixrtc-cutover-runbook.md.
 
-The block may be missing from an installation's own values.yaml; that means on,
-with the defaults below. Off when there is no reader token to keep: no bootstrap
-and no manual matrixrtcAuth.membershipToken.
+The gateway always renders and always needs this token (from the bootstrap, a
+manual matrixrtcAuth.membershipToken, or one already in the Secret), so the job
+renders with it unless switched off. The block may be missing from an
+installation's own values.yaml; that means on, with the defaults below.
 */ -}}
-{{- $keepalive := .Values.matrixrtcAuth.membershipTokenKeepalive | default dict -}}
+{{- /* Check before `default`: it would turn false or 0 into an empty map and hide the mistake. */ -}}
+{{- $keepalive := .Values.matrixrtcAuth.membershipTokenKeepalive -}}
+{{- if and (not (kindIs "invalid" $keepalive)) (not (kindIs "map" $keepalive)) -}}
+{{- fail "matrixrtcAuth.membershipTokenKeepalive must be a map with enabled and schedule" -}}
+{{- end -}}
+{{- $keepalive = $keepalive | default dict -}}
 {{- $enabled := true -}}
 {{- if hasKey $keepalive "enabled" -}}
 {{- $enabled = get $keepalive "enabled" -}}
@@ -23,14 +29,7 @@ and no manual matrixrtcAuth.membershipToken.
 {{- if not (kindIs "bool" $enabled) -}}
 {{- fail "matrixrtcAuth.membershipTokenKeepalive.enabled must be a boolean" -}}
 {{- end -}}
-{{- $bootstrap := .Values.matrixrtcAuth.bootstrap | default dict -}}
-{{- $bootstrapEnabled := true -}}
-{{- if hasKey $bootstrap "enabled" -}}
-{{- $bootstrapEnabled = $bootstrap.enabled -}}
-{{- end -}}
-{{- $manualToken := default "" .Values.matrixrtcAuth.membershipToken -}}
-{{- $usesManualToken := and $manualToken (ne $manualToken "changeme") (ne $manualToken "pending-bootstrap") -}}
-{{- if and $enabled (or $bootstrapEnabled $usesManualToken) }}
+{{- if $enabled }}
 {{- $schedule := get $keepalive "schedule" | default "17 4 * * *" | toString | trim -}}
 {{- $image := get $keepalive "image" | default .Values.elementCall.healthcheckImage -}}
 {{- $resources := get $keepalive "resources" | default (dict "requests" (dict "cpu" "10m" "memory" "16Mi") "limits" (dict "cpu" "100m" "memory" "32Mi")) }}
@@ -57,7 +56,8 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
     spec:
       backoffLimit: 2
-      activeDeadlineSeconds: 300
+      # Three pods of up to about 110 s of curl retries each.
+      activeDeadlineSeconds: 600
       template:
         metadata:
           labels:
@@ -83,8 +83,9 @@ spec:
                     secretKeyRef:
                       name: {{ .Values.matrixrtcAuth.existingSecret.name | quote }}
                       key: {{ .Values.matrixrtcAuth.existingSecret.membershipTokenKey | quote }}
-              # The token only travels on stdin (printf is a shell builtin), so it
-              # is never in a process argument list or in the log.
+              # The token reaches curl on stdin (printf is a shell builtin), so it is
+              # never in a process argument list or in the log. Like every
+              # secretKeyRef variable it is in the container environment.
               command:
                 - /bin/sh
                 - -ec
