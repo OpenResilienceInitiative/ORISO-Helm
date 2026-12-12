@@ -110,8 +110,6 @@ global:
   multitenancyEnabled: true
   multitenancyWithSingleDomainEnabled: "true"
 
-  topicsEnabled: "true"
-  featureTopicsEnabled: "true"
   statisticsEnabled: "true"
   demographicsEnabled: "false"
 
@@ -644,7 +642,6 @@ agencyService:
   liquibaseChangeLog: "classpath:db/changelog/agencyservice-master.xml"
   liquibaseContexts: "seed"
 
-  topicEnrichmentEnabled: "false"
 
   agencyDeleteworkflowCron: "0 20 4 * * *"
 
