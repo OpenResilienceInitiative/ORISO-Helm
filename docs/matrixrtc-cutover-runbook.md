@@ -104,6 +104,26 @@ servers five hours to drain active rooms before replacement.
 - SigNoz shows no Matrix crypto, OpenID, membership or LiveKit authorization
   error increase.
 
+## Membership token keepalive
+
+The policy gateway uses the stored `matrix-membership-token` only during calls.
+With `matrix.deleteStaleDevicesAfter` set, Synapse deletes a device unseen for
+that long together with its token, and every call is then refused with
+`M_UNKNOWN_TOKEN` while all pods stay Ready. The CronJob
+`matrixrtc-membership-token-keepalive` therefore calls
+`/_matrix/client/v3/account/whoami` with the token once a day, which marks the
+device as seen (`matrixrtcAuth.membershipTokenKeepalive`, on by default).
+
+- After a deploy, run it once and check that it succeeds:
+  `kubectl -n caritas create job --from=cronjob/matrixrtc-membership-token-keepalive keepalive-check`.
+- A failed run means the token is unusable. With `M_UNKNOWN_TOKEN` in its log,
+  log in as `matrixrtcAuth.membershipReaderUserId` with the reader password
+  (`POST /_matrix/client/v3/login`), write the new access token into the
+  `matrix-membership-token` key of `matrixrtc-auth-secrets` without putting it
+  in shell history or a values file, and restart
+  `deployment/matrixrtc-auth-policy-gateway`. Later Helm upgrades keep the
+  Secret's token.
+
 ## Rollback
 
 Do not roll back a single repository or Deployment. Roll back the complete Helm
