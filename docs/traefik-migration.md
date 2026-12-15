@@ -45,6 +45,7 @@ DNS or the load balancer. Nothing in this change switches traffic.
 | `limit-rps`/`limit-rpm` × burst multiplier, `limit-whitelist`, 429 | `rateLimit` (average, period, burst = rate × multiplier); exempt CIDRs as a higher-priority `ClientIP` route; Traefik answers 429 |
 | `proxy-body-size` (default 1m, Matrix 10m, add-ons 16m, scanner, RUM 32k, E2E 256k) | `buffering.maxRequestBodyBytes` → 413, only on non-GET/HEAD routes so downloads, long polls and WebSockets stream unbuffered |
 | `auth-url` (account inactivity gate) + `auth-proxy-set-headers` | `forwardAuth` (GET) forwarding only `Authorization`, `Cookie`, `X-Tenant-Id`, `tenantId` |
+| IP anonymizer: `global-auth-url` + `global-auth-response-headers: X-Anon-Id` + `proxy-set-headers` (X-Real-IP / X-Forwarded-For = `$http_x_anon_id`) | `traefik-ip-anonymizer` `forwardAuth` as the last middleware of every route: sends only `Cookie`, copies `X-Real-Ip`, `X-Forwarded-For` and `X-Anon-Id` from the anonymizer response (ORISO-IpAnonymizer ≥ 2.0.21 returns the UUID in all three) and passes the `anon-session` cookie back. Rate limits and IP allow lists run before it and still use the connection's address |
 | `auth-type: basic` (Storybook, health dashboard, SigNoz E2E) | `basicAuth` reading the same htpasswd Secret |
 | `denylist-source-range: 0.0.0.0/0,::/0` (direct media) | `ipAllowList` that no client matches → 403 |
 | `server-snippet` `/_synapse` guard | Only `/_synapse/client` is routed to Synapse; every other `/_synapse/` path is refused (403 instead of nginx's 404) instead of reaching the SPA. Traefik's `sanitizePath` resolves `..` and `//` before routing |
@@ -62,6 +63,11 @@ Configure the entry points to match the NGINX contracts:
 - `entryPoints.<ep>.http.aliasHeadersStrategy=delete` (or `reject`) on `web` and
   `websecure`. NGINX ignores header names with underscores; Traefik forwards them
   and Spring/CGI backends may read them as the dash header.
+- `entryPoints.<ep>.forwardedHeaders.notAppendXForwardedFor=true` on `web` and
+  `websecure`. Traefik otherwise appends the connection's address to
+  `X-Forwarded-For` after the IP anonymizer's `forwardAuth` has replaced it, so a
+  load balancer that preserves the client address would leak the real client IP
+  to every backend.
 - Keep `forwardedHeaders.insecure=false` and no `trustedIPs` unless a trusted
   proxy sits in front, matching NGINX's `use-forwarded-headers: false`.
 - Access logs: either off, or drop `ClientHost`, `ClientAddr` and `RequestPath`
@@ -98,6 +104,8 @@ spec:
     additionalArguments:
       - --entryPoints.web.http.aliasHeadersStrategy=delete
       - --entryPoints.websecure.http.aliasHeadersStrategy=delete
+      - --entryPoints.web.forwardedHeaders.notAppendXForwardedFor=true
+      - --entryPoints.websecure.forwardedHeaders.notAppendXForwardedFor=true
     logs:
       access:
         enabled: false
@@ -200,9 +208,6 @@ Not part of this PR. Coordinate Staging with the platform owners.
 
 The render fails instead of rendering a partial equivalent for:
 
-- `ipAnonymizer.enabled=true`: the anonymizer replaces `X-Real-IP` and
-  `X-Forwarded-For` through an ingress-nginx global auth hook. Traefik needs the
-  anonymizer to return those headers itself (`forwardAuth.authResponseHeaders`).
 - `matrixrtcLifecycle.enabled=true`: the policy gateway reads `X-Original-URI`
   (the signaling URL with `access_token`). Traefik `forwardAuth` sends
   `X-Forwarded-Uri` instead; the gateway must accept it first (ORISO-Livekit).

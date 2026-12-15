@@ -17,6 +17,29 @@ spec:
     stsIncludeSubdomains: true
     stsPreload: false
 ---
+{{- if (.Values.ipAnonymizer).enabled }}
+# global-auth-url + global-auth-response-headers + proxy-set-headers of the
+# ingress-nginx IP anonymization: the anonymizer returns the session UUID as
+# X-Real-IP and X-Forwarded-For (ORISO-IpAnonymizer >= 2.0.21), and forwardAuth
+# copies them over the client-IP headers of the upstream request. Only the
+# Cookie travels to the anonymizer; its session cookie is passed back to the
+# browser.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-ip-anonymizer
+  namespace: {{ $ns }}
+  labels:
+    {{- include "oriso.traefik.labels" . | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ printf "http://ip-anonymizer.%s.svc.%s:8080/auth" $ns (.Values.global.clusterDomain | default "cluster.local") | quote }}
+    trustForwardHeader: false
+    authRequestHeaders: [Cookie]
+    authResponseHeaders: [X-Real-Ip, X-Forwarded-For, X-Anon-Id]
+    addAuthCookiesToResponse: [anon-session]
+---
+{{- end }}
 # ssl-redirect: 'true'
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
