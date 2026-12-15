@@ -63,6 +63,11 @@ Configure the entry points to match the NGINX contracts:
 - `entryPoints.<ep>.http.aliasHeadersStrategy=delete` (or `reject`) on `web` and
   `websecure`. NGINX ignores header names with underscores; Traefik forwards them
   and Spring/CGI backends may read them as the dash header.
+- `entryPoints.<ep>.forwardedHeaders.notAppendXForwardedFor=true` on `web` and
+  `websecure`. Traefik otherwise appends the connection's address to
+  `X-Forwarded-For` after the IP anonymizer's `forwardAuth` has replaced it, so a
+  load balancer that preserves the client address would leak the real client IP
+  to every backend.
 - Keep `forwardedHeaders.insecure=false` and no `trustedIPs` unless a trusted
   proxy sits in front, matching NGINX's `use-forwarded-headers: false`.
 - Access logs: either off, or drop `ClientHost`, `ClientAddr` and `RequestPath`
@@ -99,6 +104,8 @@ spec:
     additionalArguments:
       - --entryPoints.web.http.aliasHeadersStrategy=delete
       - --entryPoints.websecure.http.aliasHeadersStrategy=delete
+      - --entryPoints.web.forwardedHeaders.notAppendXForwardedFor=true
+      - --entryPoints.websecure.forwardedHeaders.notAppendXForwardedFor=true
     logs:
       access:
         enabled: false
