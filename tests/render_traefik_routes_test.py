@@ -6,6 +6,7 @@
   Traefik routes reproduce their ordering, rewrites, limits, auth and blocks.
 - Every referenced Middleware exists in the route's namespace.
 - The Keycloak, application and MatrixRTC NetworkPolicies admit the Traefik pods.
+- With the IP anonymizer, every route ends with its forwardAuth middleware.
 - Settings without a faithful Traefik equivalent fail the render.
 """
 
@@ -211,8 +212,29 @@ def main():
     issuer = by_key(render(helm_args=("--set-string", "cert-manager.http01IngressClass=traefik")))[("ClusterIssuer", "letsencrypt-prod")]
     assert issuer["spec"]["acme"]["solvers"][0]["http01"]["ingress"]["class"] == "traefik"
 
+    # IP anonymizer: every Traefik route ends with the anonymizer forwardAuth, which
+    # overwrites the client-IP headers with the session UUID; without it no route
+    # references the middleware.
+    anonymizer = ("--set", "ipAnonymizer.enabled=true", "--set-string", "ipAnonymizer.sessionKey=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+    anon_docs = render(helm_args=(*ON, *anonymizer))
+    anon_mw = [doc for doc in anon_docs if doc.get("kind") == "Middleware" and doc["metadata"]["name"] == "traefik-ip-anonymizer"]
+    assert len(anon_mw) == 1, "the anonymizer Middleware must be rendered once"
+    forward = anon_mw[0]["spec"]["forwardAuth"]
+    assert forward["address"] == "http://ip-anonymizer.caritas.svc.cluster.local:8080/auth", forward["address"]
+    assert forward["trustForwardHeader"] is False
+    assert forward["authRequestHeaders"] == ["Cookie"]
+    assert sorted(forward["authResponseHeaders"]) == ["X-Anon-Id", "X-Forwarded-For", "X-Real-Ip"]
+    assert forward["addAuthCookiesToResponse"] == ["anon-session"]
+    anon_routes = routes(anon_docs)
+    assert anon_routes
+    for doc, route in anon_routes:
+        names = middleware_names(route)
+        assert "traefik-ip-anonymizer" in names, (doc["metadata"]["name"], route["match"])
+        body = [name for name in names if name.startswith("traefik-max-body-")]
+        assert names.index("traefik-ip-anonymizer") == len(names) - 1 - len(body), (route["match"], names)
+    assert not any("traefik-ip-anonymizer" in middleware_names(route) for _, route in routes(render(helm_args=ON)))
+
     for args, message in (
-        (("--set", "traefik.enabled=true", "--set", "ipAnonymizer.enabled=true", "--set-string", "ipAnonymizer.sessionKey=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="), "ipAnonymizer"),
         (("--set-string", "traefik.enabled=yes"), "traefik.enabled must be a boolean"),
         (("--set", "traefik.enabled=true", *(arg for key, value in LIFECYCLE.items() for arg in ("--set" if value == "true" else "--set-string", f"{key}={value}"))), "X-Original-URI"),
         (("--set", "traefik.enabled=true", "--set-string", "matrix.maxUploadSize=10mb"), "nginx size syntax"),

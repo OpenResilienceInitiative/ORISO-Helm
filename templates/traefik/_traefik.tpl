@@ -23,9 +23,6 @@ the path string, while Exact paths always win. Each route therefore gets
 
 {{- /* Fail on configurations whose NGINX behaviour has no faithful Traefik equivalent yet. */ -}}
 {{- define "oriso.traefik.validate" -}}
-{{- if (.Values.ipAnonymizer).enabled -}}
-{{- fail "traefik.enabled=true does not support ipAnonymizer.enabled=true yet: the anonymizer replaces X-Real-IP/X-Forwarded-For through an ingress-nginx global auth hook (see docs/traefik-migration.md)" -}}
-{{- end -}}
 {{- if eq (include "oriso.matrixrtcLifecycle.enabled" .) "true" -}}
 {{- fail "traefik.enabled=true does not support matrixrtcLifecycle.enabled=true yet: the policy gateway reads X-Original-URI, while Traefik forwardAuth sends X-Forwarded-Uri (see docs/traefik-migration.md)" -}}
 {{- end -}}
@@ -130,12 +127,21 @@ dict keys:
 With a body limit, requests other than GET/HEAD get a second route with a
 buffering middleware, so downloads, long polls and WebSocket upgrades stream
 unbuffered exactly as before.
+
+With ipAnonymizer.enabled every route ends with the anonymizer forwardAuth
+(traefik-ip-anonymizer), like ingress-nginx's global-auth-url on every
+location. It runs after the route's own middlewares, so rate limits and IP
+allow lists still see the real client address (they use the connection's
+remote address, not X-Forwarded-For).
 */ -}}
 {{- define "oriso.traefik.route" -}}
 {{- $root := .root -}}
 {{- $limit := .bodyLimit | default (dig "defaultMaxBodySize" "1m" ($root.Values.traefik | default dict)) -}}
 {{- $bytes := include "oriso.traefik.bytes" $limit -}}
 {{- $middlewares := .middlewares | default list -}}
+{{- if ($root.Values.ipAnonymizer).enabled -}}
+{{- $middlewares = append $middlewares "traefik-ip-anonymizer" -}}
+{{- end -}}
 {{- $variants := list (dict "match" .match "priority" (int .priority) "middlewares" $middlewares) -}}
 {{- if ne $bytes "0" -}}
 {{- $variants = prepend $variants (dict "match" (printf "(%s) && !Method(`GET`) && !Method(`HEAD`)" .match) "priority" (add (int .priority) 50) "middlewares" (append $middlewares (include "oriso.traefik.bodyMiddlewareName" $limit))) -}}
