@@ -32,6 +32,14 @@ spec:
       serviceAccountName: {{ $name }}
       securityContext:
         {{- include "oriso.podSecurityContext" (dict) | nindent 8 }}
+      {{- with get $c "clusterNodeSelector" }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with get $c "clusterTolerations" }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       volumes:
         - name: otel-deployment-config-vol
           configMap:
@@ -68,6 +76,5 @@ spec:
             - name: otel-deployment-config-vol
               mountPath: /conf
           {{- include "oriso.signozCollector.probes" . | nindent 10 }}
-          resources:
-            {{- toYaml (get $c "resources" | default dict) | nindent 12 }}
+          resources: {{- include "oriso.resources" (dict "root" $ "name" "k8sInfraDeployment" "values" (get $c "resources")) | nindent 12 }}
 {{- end -}}

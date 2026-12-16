@@ -380,11 +380,28 @@ def assert_dev_alias(
             }},
         },
         {
-            "global": {"observability": {"deploymentEnvironment": "production", "e2eTraceIngest": {"enabled": False}}},
-            "signoz": {"otelCollector": {
-                "additionalEnvs": {"ORISO_DEPLOYMENT_ENVIRONMENT": "production"},
-                "ports": {"otlp-e2e": {"enabled": False}},
+            # Helm#497: production refuses a running standard-mode collector and
+            # the OTLP gateway, so the Dev producers stay off in this render.
+            "global": {"observability": {
+                "deploymentEnvironment": "production",
+                "e2eTraceIngest": {"enabled": False},
+                "otlpEnabled": False,
+                "autoEnableWithSignoz": False,
+                "appMetrics": False,
+                "dbMetrics": False,
+                "webVitals": {"enabled": False},
             }},
+            "signozCollector": {"enabled": False},
+            "signoz": {
+                "orisoObservability": {"enabled": False},
+                "signoz-otel-gateway": {"enabled": False},
+                "otelCollector": {
+                    "replicaCount": 0,
+                    "ingress": {"enabled": False},
+                    "additionalEnvs": {"ORISO_DEPLOYMENT_ENVIRONMENT": "production"},
+                    "ports": {"otlp-e2e": {"enabled": False}},
+                },
+            },
         },
         {
             "global": {"domainName": "predev.oriso.org", "observability": {"e2eTraceIngest": {"enabled": False}}},
@@ -752,7 +769,9 @@ def assert_retain_hook_and_tolerations() -> None:
     assert cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["tolerations"] == [toleration]
     signoz = docs[("StatefulSet", "caritas-signoz")]
     assert signoz["spec"]["template"]["spec"]["tolerations"] == [toleration]
-    cron = next(doc for kind, doc in render_dev_with({}).items() if kind[0] == "CronJob" and "data-protection" in kind[1])
+    # Dev itself tolerates the SigNoz node taint (#701), so clear it to check the untolerated case.
+    untolerated = render_dev_with({"signoz": {"signoz": {"tolerations": []}}})
+    cron = next(doc for kind, doc in untolerated.items() if kind[0] == "CronJob" and "data-protection" in kind[1])
     assert "tolerations" not in cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 
 
@@ -872,11 +891,23 @@ def clickhouse_resources(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def assert_clickhouse_memory_on_dev() -> None:
     # A limit stops ClickHouse taking the whole worker; the request lets the
-    # scheduler see what it really uses.
-    assert clickhouse_resources(render("values-dev.yaml")) == [{
-        "requests": {"cpu": "100m", "memory": "2Gi"},
-        "limits": {"memory": "4Gi"},
+    # scheduler see what it really uses. Chart defaults since Helm #701; no CPU limit (#474).
+    docs = render("values-dev.yaml")
+    assert clickhouse_resources(docs) == [{
+        "requests": {"cpu": "1160m", "memory": "2Gi"},
+        "limits": {"memory": "3584Mi"},
     }]
+    # The upstream caches (5 GiB each) would not fit under that limit (Helm#583).
+    [chi] = [doc for doc in docs if doc.get("kind") == "ClickHouseInstallation"]
+    # The live data claim is 25Gi; a smaller template would ask to shrink it.
+    assert [
+        claim["spec"]["resources"]["requests"]["storage"]
+        for claim in chi["spec"]["templates"]["volumeClaimTemplates"]
+    ] == ["25Gi"]
+    caches = chi["spec"]["configuration"]["files"]["config.d/97-oriso-cache-size.xml"]
+    for setting, size in (("mark_cache_size", 536870912), ("primary_index_cache_size", 268435456),
+                          ("index_mark_cache_size", 268435456)):
+        assert f"<{setting}>{size}</{setting}>" in caches, setting
 
 
 def assert_signal_backup(dev: dict[tuple[str, str], dict[str, Any]]) -> None:
