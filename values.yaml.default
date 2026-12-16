@@ -920,6 +920,8 @@ frontend:
 # networkPolicies.keycloakIngress.externalNginxNamespace for a separate controller.
 # Verify the ingress source and any off-chart Keycloak callers before enabling.
 nginxController:
+  # Optional digest-pinned rebuild. Default in files/default-images.yaml. See runbooks/security-images.md.
+  # image: registry.example/controller@sha256:<digest>
   # Switch only after migrating the routes. See docs/ingress-snippet-shutdown.md.
   disableSnippetAnnotations: false
   enabled: true

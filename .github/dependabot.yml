@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # Dependabot proposes changes. No automatic application or release creation.
+  - package-ecosystem: docker
+    directory: /scripts/security-images
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 4
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
