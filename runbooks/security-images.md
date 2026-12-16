@@ -4,6 +4,21 @@ The chart keeps its existing image references until the patched images have
 been published and the verified overlay has been applied. Infisical has its
 own release. No build step needs a kubeconfig.
 
+## Maintenance
+
+Once the changes reach the default branch, the daily maintenance workflow
+rebuilds each target independently from its pinned source. It checks the
+rebuilt OS packages, runs the Synapse and ZooKeeper regression tests and
+does not publish images or change tickets. Dependabot checks Docker base
+references and GitHub Actions weekly. Review application compatibility
+before merging updates. Keep the Synapse call compatibility guard and the
+ZooKeeper server version constraint in mind.
+
+Compare the deployed digests and their scans separately. A daily rebuild
+does not establish which image runs in any environment. Keep the release
+field empty until the matching GitHub release is published. A planning
+option or release branch is insufficient evidence.
+
 ## Build and test
 
 Use a native Linux amd64 builder with Docker BuildKit, Python, PyYAML, dpkg
@@ -15,7 +30,7 @@ set -euo pipefail
 export SYNAPSE_TEST_IMAGE=local/synapse:751
 reports="$(mktemp -d)"
 for name in synapse zookeeper controller infisical; do
-  docker build --target "$name" -t "local/$name:751" scripts/security-images
+  docker build --no-cache --target "$name" -t "local/$name:751" scripts/security-images
   trivy image --image-src docker --scanners vuln --pkg-types os --list-all-pkgs \
     --format json --output "$reports/$name.local.json" "local/$name:751"
   python scripts/security-images/check.py "$name" "$reports/$name.local.json"
@@ -24,16 +39,23 @@ python tests/synapse_group_policy_bootstrap_recovery.py
 python tests/synapse_group_policy_integration.py --database=sqlite
 python tests/synapse_group_policy_integration.py --database=postgres
 python tests/render_security_images_test.py
+bash tests/zookeeper_image_restart.sh local/zookeeper:751
 ```
 
-Keep reports outside Git. Review the full scans separately. The check covers
-only the packages in #751. It does not certify the operating system or the
-application. Verify these runtime assumptions before promotion.
+Keep reports outside Git. The check rejects a regression in the target
+packages and critical OS findings with a listed fix. Critical findings
+without a listed fix still require review. Record affected functions,
+ownership, next review date and disposition in the internal register.
+Review other severities and application dependencies separately.
 
 - ZooKeeper's stock probes use nc or openssl. Check custom hooks for curl.
-  Verify readiness, TLS, persisted data and ClickHouse writes after restart.
+  The Debian 13 build retains the SigNoz server and its bundled JVM.
+  Verify readiness, TLS, any Kerberos configuration, persisted data and
+  ClickHouse writes after restart. Review the JVM lifecycle separately.
 - Confirm that no Infisical integration shells out to ssh, scp or sftp.
-  Check TOTP login, secret sync and configured integrations in isolation.
+  The runtime also drops Linux development headers and dependent build
+  tools. Verify TOTP login, SMB, secret sync and any native extensions
+  without an on-start build.
 - Verify TLS, WebSockets and routing with the rebuilt controller. Plan the
   migration off the retired controller under #667.
 - Test Matrix login, messaging and a two-person call. The opt-in AVV

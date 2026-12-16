@@ -1,4 +1,4 @@
-"""Check the OS inventory in a Trivy JSON report for the six findings in #751."""
+"""Check OS package inventory and outstanding critical updates for #751."""
 
 import argparse
 import json
@@ -25,19 +25,24 @@ def verify(target, report):
     if report["Metadata"]["ImageConfig"]["config"]["Entrypoint"] != expected_entry[target]:
         raise ValueError(f"{target}: unexpected image entrypoint")
 
+    if target != "controller" and report["Metadata"]["OS"]["Name"].split(".")[0] != "13":
+        raise ValueError(f"{target}: expected the reviewed Debian 13 base")
     packages = {p["Name"] for p in result["Packages"]}
     if target == "zookeeper":
         removed = {"libbrotli1", "libnghttp2-14"}
     elif target == "infisical":
-        removed = {"openssh-client"}
+        removed = {"openssh-client", "linux-libc-dev"}
     else:
         removed = set()
     if removed & packages:
         raise ValueError(f"still installed: {sorted(removed & packages)}")
 
-    if target != "zookeeper":
-        name = "brotli-libs" if target == "controller" else "libbrotli1"
-        minimum = "1.2.1-r0" if target == "controller" else "1.1.0-2+deb13u1"
+    required = {"perl-base": "5.40.1-6+deb13u1"}
+    if target == "controller":
+        required = {"brotli-libs": "1.2.1-r0"}
+    elif target != "zookeeper":
+        required["libbrotli1"] = "1.1.0-2+deb13u1"
+    for name, minimum in required.items():
         if name not in packages:
             raise ValueError(f"missing {name} package evidence")
         for pkg in result["Packages"]:
@@ -55,6 +60,8 @@ def verify(target, report):
 
     affected = {"brotli-libs", "libbrotli1"} | removed
     for finding in result.get("Vulnerabilities", []):
+        if finding.get("Severity") == "CRITICAL" and finding.get("FixedVersion"):
+            raise ValueError("critical OS package update available")
         if finding["PkgName"] in affected:
             raise ValueError(f'{finding["PkgName"]}: {finding["VulnerabilityID"]} still reported')
 
@@ -64,5 +71,10 @@ if __name__ == "__main__":
     parser.add_argument("target", choices=["controller", "synapse", "infisical", "zookeeper"])
     parser.add_argument("report", type=Path)
     args = parser.parse_args()
-    verify(args.target, json.loads(args.report.read_text()))
+    report = json.loads(args.report.read_text())
+    verify(args.target, report)
+    remaining = sum(v["Severity"] == "CRITICAL" for row in report["Results"]
+                    if row.get("Class") == "os-pkgs" for v in row.get("Vulnerabilities", []))
+    if remaining:
+        print(f"::warning::{remaining} critical OS package findings require review (no listed fix)")
     print(f"{args.target}: targeted package checks passed")

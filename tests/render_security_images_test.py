@@ -16,9 +16,12 @@ from check import verify
 
 def report(target, entrypoint, packages):
     ref = f"registry.example/security/{target}@sha256:" + "a" * 64
+    if target != "controller":
+        packages = packages + [{"Name": "perl-base", "Version": "5.40.1-6+deb13u1"}]
     return {
         "ArtifactName": ref,
-        "Metadata": {"RepoDigests": [ref], "ImageConfig": {"config": {"Entrypoint": entrypoint}}},
+        "Metadata": {"OS": {"Name": "13.8"}, "RepoDigests": [ref],
+                     "ImageConfig": {"config": {"Entrypoint": entrypoint}}},
         "Results": [{
             "Class": "os-pkgs", "Type": "alpine" if target == "controller" else "debian",
             "Packages": packages,
@@ -77,6 +80,23 @@ class SecurityImagesTest(unittest.TestCase):
             {"PkgName": "libbrotli1", "VulnerabilityID": "CVE-2026-111497"}]
         with self.assertRaises(ValueError):
             overlay(self.reports)
+
+    def test_reject_unsupported_base_old_perl_or_fixable_critical(self):
+        item = self.reports["zookeeper"]
+        item["Metadata"]["OS"]["Name"] = "11.8"
+        with self.assertRaisesRegex(ValueError, "Debian 13"):
+            verify("zookeeper", item)
+        item["Metadata"]["OS"]["Name"] = "13.8"
+        row = item["Results"][0]
+        row["Packages"][-1]["Version"] = "5.40.1-6"
+        with self.assertRaisesRegex(ValueError, "perl-base"):
+            verify("zookeeper", item)
+        row["Packages"][-1]["Version"] = "5.40.1-6+deb13u1"
+        row["Vulnerabilities"] = [{"PkgName": "example", "Severity": "CRITICAL"}]
+        verify("zookeeper", item)
+        row["Vulnerabilities"][0]["FixedVersion"] = "1.2"
+        with self.assertRaisesRegex(ValueError, "critical OS package"):
+            verify("zookeeper", item)
 
     def test_removed_dependencies(self):
         for package in ("libnghttp2-14", "libbrotli1"):
