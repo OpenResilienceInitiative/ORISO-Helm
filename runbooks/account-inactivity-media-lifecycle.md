@@ -149,8 +149,15 @@ the default-off mode retains the existing topology.
 ### Signaling log protection and binary verification
 
 When enabled, SFU ingress access logging is disabled because signaling URLs can
-carry `access_token`. LiveKit is forced to `logging.level=info`: v1.13.5 debug
-signaling response logs can contain refreshed participant tokens. Its HTTP server
+carry `access_token`. In both lifecycle modes, LiveKit uses `logging.level=warn`
+to suppress routine connection metadata. Debug signaling responses can contain
+refreshed participant tokens. Synapse suppresses routine HTTP access records on
+all listeners via `synapse.access` at `WARNING`, retaining other INFO diagnostics.
+Warnings and errors can still contain identifying details. During acceptance,
+use a synthetic call to verify that routine connection and access records are
+absent from both pod logs. Existing logs and retention settings are unchanged.
+
+The LiveKit HTTP server
 has no general access-log middleware. The lifecycle gateway emits fixed error
 codes, never original URIs, headers, request bodies, or SDK exception payloads.
 Any additional external proxy must also suppress token-bearing URLs; verify this

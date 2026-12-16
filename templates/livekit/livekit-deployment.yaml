@@ -83,6 +83,8 @@ spec:
           args:
             - --config
             - /etc/livekit/config.yaml
+            # Routine connection logs expose participant and network metadata.
+            - --logging.level=warn
             {{- if $enabled }}
             - --node-ip
             - {{ $lifecycle.livekit.nodeIp | quote }}
@@ -94,8 +96,6 @@ spec:
             - --udp-port=7882
             - --rtc.port_range_start=0
             - --rtc.port_range_end=0
-            # Debug signaling responses can contain refreshed participant tokens.
-            - --logging.level=info
             {{- end }}
           ports:
             - containerPort: 7880

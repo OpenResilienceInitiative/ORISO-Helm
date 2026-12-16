@@ -110,7 +110,13 @@ class MediaLifecycleRenderTest(unittest.TestCase):
         self.assertIn("--rtc.use_external_ip=false", args)
         self.assertIn("--rtc.port_range_start=0", args)
         self.assertIn("--rtc.port_range_end=0", args)
-        self.assertIn("--logging.level=info", args)
+
+    def test_livekit_suppresses_routine_connection_logs_in_both_modes(self):
+        for overrides in (None, ENABLED):
+            with self.subTest(lifecycle=bool(overrides)):
+                args = pod(render(overrides), "livekit")["containers"][0]["args"]
+                self.assertEqual([arg for arg in args if arg.startswith("--logging.level")],
+                                 ["--logging.level=warn"])
 
     def test_media_is_pinned_to_the_operator_verified_node(self):
         self.assertEqual(pod(render(ENABLED), "livekit")["nodeSelector"],

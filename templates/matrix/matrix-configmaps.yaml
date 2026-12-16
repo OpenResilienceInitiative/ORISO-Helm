@@ -38,7 +38,26 @@ metadata:
 {{ define "oriso.matrix.homeserverConfigMap" }}
 apiVersion: v1
 data:
+  # Keep stderr and INFO diagnostics without request IDs, but suppress
+  # routine access records containing client addresses, identities and paths.
+  synapse-logging.yaml: |
+    version: 1
+    disable_existing_loggers: false
+    formatters:
+      default:
+        format: '%(asctime)s - %(name)s - %(lineno)d - %(levelname)s - %(message)s'
+    handlers:
+      console:
+        class: logging.StreamHandler
+        formatter: default
+    loggers:
+      synapse.access:
+        level: WARNING
+    root:
+      level: INFO
+      handlers: [console]
   homeserver.yaml: |
+    log_config: /data/synapse-logging.yaml
     server_name: {{ .Values.matrix.matrixServerName }}
     pid_file: /data/homeserver.pid
 

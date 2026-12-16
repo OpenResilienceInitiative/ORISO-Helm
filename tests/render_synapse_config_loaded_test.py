@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+from contextlib import redirect_stderr
+import io
 import json
+import logging.config
 import os
 import subprocess
 
@@ -145,7 +148,27 @@ def main() -> None:
         d for d in documents
         if d["kind"] == "Deployment" and d["metadata"]["name"] == "matrix-synapse"
     )
-    loaded = set(loaded_files(synapse, documents).values())
+    files = loaded_files(synapse, documents)
+    loaded = set(files.values())
+
+    # Exercise the actual log config mounted next to the loaded homeserver.
+    kind, name, key = files["/data/homeserver.yaml"]
+    data = resource_documents(documents)[kind, name]["data"]
+    log_path = yaml.safe_load(data[key])["log_config"]
+    spec = synapse["spec"]["template"]["spec"]
+    mount = next(m for m in spec["containers"][0]["volumeMounts"] if m["mountPath"] == log_path)
+    volume = next(v for v in spec["volumes"] if v["name"] == mount["name"])
+    assert volume["configMap"]["name"] == name
+    output = io.StringIO()
+    with redirect_stderr(output):
+        logging.config.dictConfig(yaml.safe_load(data[mount["subPath"]]))
+        access = logging.getLogger("synapse.access.http.8008")
+        access.info("routine request")
+        access.warning("listener warning")
+        logging.getLogger("synapse.storage").info("storage diagnostic")
+    assert "routine request" not in output.getvalue()
+    assert "WARNING - listener warning" in output.getvalue()
+    assert "INFO - storage diagnostic" in output.getvalue()
 
     # Every ConfigMap/Secret key that holds Synapse homeserver config must be loaded.
     for doc in documents:

@@ -144,6 +144,10 @@ spec:
           - mountPath: /data/homeserver.yaml
             name: homeserver-config
             subPath: homeserver.yaml
+          - mountPath: /data/synapse-logging.yaml
+            name: homeserver-config
+            subPath: synapse-logging.yaml
+            readOnly: true
           - mountPath: /secrets/synapse
             name: homeserver-database-secret
             readOnly: true
