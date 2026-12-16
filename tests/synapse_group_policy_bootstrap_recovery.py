@@ -3,6 +3,7 @@
 
 This complements, and does not replace, the real SQLite/Postgres native tests.
 """
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -85,4 +86,5 @@ if __name__ == '__main__':
                         '-v', f'{root / "files/matrix"}:/module:ro',
                         '-v', f'{Path(__file__).resolve()}:/test.py:ro',
                         '-e', 'PYTHONPATH=/module', '--entrypoint', 'python',
-                        'matrixdotorg/synapse:v1.158.0', '/test.py', '--inside'], check=True)
+                        os.environ.get('SYNAPSE_TEST_IMAGE', 'matrixdotorg/synapse:v1.158.0'),
+                        '/test.py', '--inside'], check=True)

@@ -49,8 +49,9 @@ spec:
       containers:
         - name: controller
           resources: {{- include "oriso.resources" (dict "root" $ "name" "nginxController" "values" .Values.nginxController.resources) | nindent 12 }}
-          # v1.14.x supports Kubernetes 1.30-1.34 (v1.12.x ended at 1.32). Pinned by digest.
-          image: registry.k8s.io/ingress-nginx/controller:v1.14.5@sha256:af3312d040dbe8d503001a1094b248e8be372f70f317a4bc35f81fb312bff3a8
+          # Keep the upstream pin for existing values files without an override.
+          {{- $upstream := "registry.k8s.io/ingress-nginx/controller:v1.14.5@sha256:af3312d040dbe8d503001a1094b248e8be372f70f317a4bc35f81fb312bff3a8" }}
+          image: {{ include "oriso.digestPinnedImage" (list "nginxController.image" (dig "image" $upstream .Values.nginxController)) | quote }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
           args:
             - /nginx-ingress-controller

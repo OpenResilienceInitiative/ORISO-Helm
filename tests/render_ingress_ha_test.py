@@ -113,6 +113,15 @@ def main() -> None:
     assert "strategy" not in controller["spec"], controller["spec"]["strategy"]
 
     [container] = controller["spec"]["template"]["spec"]["containers"]
+    assert container["image"] == (
+        "registry.k8s.io/ingress-nginx/controller:v1.14.5@sha256:"
+        "af3312d040dbe8d503001a1094b248e8be372f70f317a4bc35f81fb312bff3a8"
+    )
+    patched = "registry.example/controller@sha256:" + "a" * 64
+    updated = render(f"nginxController.image={patched}")[("Deployment", "ingress-nginx-controller")]
+    assert updated["spec"]["template"]["spec"]["containers"][0]["image"] == patched
+    unpinned = helm("nginxController.image=registry.example/controller:latest")
+    assert unpinned.returncode and "nginxController.image must be pinned by digest" in unpinned.stderr
     # Without readiness a new replica takes traffic before its backends load and answers 503.
     for probe in ("readinessProbe", "livenessProbe"):
         assert container[probe]["httpGet"] == {"path": "/healthz", "port": 10254}, container.get(probe)

@@ -20,7 +20,7 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = 'matrixdotorg/synapse:v1.158.0'
+IMAGE = os.environ.get('SYNAPSE_TEST_IMAGE', 'matrixdotorg/synapse:v1.158.0')
 STUB = '''import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
