@@ -47,7 +47,9 @@ CMD ["/opt/bitnami/scripts/zookeeper/run.sh"]
 
 FROM registry.k8s.io/ingress-nginx/controller:v1.14.5@sha256:af3312d040dbe8d503001a1094b248e8be372f70f317a4bc35f81fb312bff3a8 AS controller
 USER root
-RUN apk add --no-cache --upgrade 'brotli-libs>=1.2.1-r0' && \
+# Apply all security rebuilds within the controller's Alpine branch.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache --upgrade 'brotli-libs>=1.2.1-r0' && \
     apk info --exists 'brotli-libs>=1.2.1-r0'
 USER www-data
 RUN nginx -v && /nginx-ingress-controller --version
