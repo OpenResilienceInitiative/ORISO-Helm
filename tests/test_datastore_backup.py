@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "backup_datastores.py"
 RECIPIENT = "age1" + "q" * 58
 KUBECTL = """#!/usr/bin/env python3
-import json, os, sys
+import gzip, json, os, sys
 args = sys.argv[1:]
 open(os.environ["BACKUP_TEST_CALLS"], "a").write(json.dumps(args) + "\\n")
 action = args[6]
@@ -32,8 +32,13 @@ if action == "get":
     sys.exit(0)
 if scenario == "empty-dump":
     sys.exit(0)
-sys.stdout.write("synthetic dump of " + args[7 + 1] + "\\n")
-sys.exit(1 if scenario == "failed-dump" else 0)
+dumps = sum(1 for line in open(os.environ["BACKUP_TEST_CALLS"]) if '"exec"' in line)
+data = ("synthetic dump of " + args[7 + 1] + "\\n").encode()
+# Like pg_dump --compress, a dump that asks for compression writes gzip itself.
+sys.stdout.buffer.write(gzip.compress(data) if "--compress=" in args[-1] else data)
+sys.stdout.flush()
+broken = scenario == "failed-dump" or (scenario == "flaky-dump" and dumps == 1)
+sys.exit(1 if broken else 0)
 """
 # The fixture "encrypts" by prefixing a marker, so a test can prove the stream went through age.
 AGE = """#!/usr/bin/env python3
@@ -109,6 +114,36 @@ class DatastoreBackupTest(unittest.TestCase):
         exclusions = [argument for argument in dump.split() if argument.startswith("--exclude-table")]
         self.assertEqual(exclusions, ["--exclude-table-data=public.e2e_one_time_keys_json"])
 
+    def test_postgres_compresses_in_the_pod_and_is_not_gzipped_twice(self):
+        result = self.run_backup("matrix-postgres", "ok", "--age-recipients-file", str(self.recipients))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        self.assertIn("--compress=6", next(c for c in calls if c[6] == "exec")[-1].split())
+        blob = next(self.output.glob("matrix-postgres-*/synapse.sql.gz.age")).read_bytes()
+        # One gzip layer: restores run age --decrypt | gunzip | psql.
+        self.assertTrue(gzip.decompress(blob.removeprefix(b"AGE-FIXTURE\n")).startswith(b"synthetic dump of "))
+
+    def test_a_broken_dump_stream_is_retried_once(self):
+        for datastore in ("matrix-postgres", "mongodb"):
+            with self.subTest(datastore=datastore):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_backup(datastore, "flaky-dump", "--age-recipients-file", str(self.recipients))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("retrying once", result.stderr)
+                calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+                self.assertEqual(sum(c[6] == "exec" for c in calls), 2)
+                run = next(self.output.glob(f"{datastore}-*"))
+                self.assertEqual(len(list(run.iterdir())), 1)
+
+    def test_a_second_failure_publishes_nothing(self):
+        result = self.run_backup("matrix-postgres", "failed-dump", "--age-recipients-file", str(self.recipients))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Dump for synapse.sql.gz.age failed", result.stderr)
+        self.assertNotIn("MariaDB", result.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        self.assertEqual(sum(c[6] == "exec" for c in calls), 2)
+        self.assertEqual(self.published(), [])
+
     def test_mongodb_password_is_not_a_command_line_argument(self):
         self.run_backup("mongodb", "ok", "--age-recipients-file", str(self.recipients))
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
@@ -164,6 +199,55 @@ class DatastoreBackupUnitsTest(unittest.TestCase):
             timer.read(ROOT / "runbooks" / "systemd" / f"oriso-{datastore}-backup.timer")
             self.assertRegex(timer["Timer"]["OnCalendar"], r"^\*-\*-\* 02:\d\d:00 UTC$")
             self.assertEqual(timer["Timer"]["Persistent"], "true")
+
+class MariadbRestoreTest(unittest.TestCase):
+    def restore(self, restored_tables, present, defines_tables):
+        def query(*args, **kwargs):
+            sql = args[-1]
+            if "information_schema.tables" in sql:
+                return PostgresRestoreTest.output("".join(f"{s}\t{n}\n" for s, n in restored_tables.items()))
+            if "information_schema.schemata" in sql:
+                return PostgresRestoreTest.output("\n".join(present))
+            self.fail(f"Unexpected MariaDB command: {args}")
+
+        files = [Path(f"{s}.sql.gz.age") for s in ("userservice", "caritas")]
+        with (
+            patch.object(restore, "docker", side_effect=query),
+            patch.object(restore, "start"),
+            patch.object(restore, "wait_until"),
+            patch.object(restore, "pipe_into"),
+            patch.object(restore, "dump_defines_tables", side_effect=lambda path, identity: defines_tables[path.name]) as inspect,
+        ):
+            evidence = restore.restore_mariadb(files, Path("synthetic-identity"), None, "restore-fixture")
+        return evidence, inspect
+
+    def test_an_empty_schema_passes_only_when_its_dump_defines_no_tables(self):
+        evidence, inspect = self.restore({"userservice": 140}, ["userservice", "caritas"], {"caritas.sql.gz.age": False})
+        self.assertEqual(evidence["tablesPerSchema"], {"userservice": 140})
+        self.assertEqual(evidence["emptySchemas"], ["caritas"])
+        # Only the empty schema's dump is read a second time.
+        self.assertEqual([c.args[0].name for c in inspect.call_args_list], ["caritas.sql.gz.age"])
+
+    def test_a_dump_with_tables_that_restores_none_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "schemas without restored tables: caritas"):
+            self.restore({"userservice": 140}, ["userservice", "caritas"], {"caritas.sql.gz.age": True})
+
+    def test_a_schema_missing_after_restore_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "schemas missing after restore: caritas"):
+            self.restore({"userservice": 140}, ["userservice"], {})
+
+    def test_dump_inspection_reads_the_decrypted_statements(self):
+        for dump, expected in ((b"CREATE DATABASE `caritas`;\nUSE `caritas`;\n", False),
+                               (b"CREATE DATABASE `x`;\nCREATE TABLE `t` (id int);\n", True)):
+            with self.subTest(expected=expected):
+                def stream(path, identity, dump=dump):
+                    age = subprocess.Popen([sys.executable, "-c", "pass"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    plain = subprocess.Popen([sys.executable, "-c", f"import sys; sys.stdout.buffer.write({dump!r})"],
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    return age, plain
+                with patch.object(restore, "decrypted_stream", side_effect=stream):
+                    self.assertIs(restore.dump_defines_tables(Path("x.sql.gz.age"), Path("id")), expected)
+
 
 class PostgresRestoreTest(unittest.TestCase):
     def test_restored_synapse_one_time_keys_are_cleared_before_reporting_evidence(self):
