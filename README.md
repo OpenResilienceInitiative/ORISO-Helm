@@ -233,6 +233,26 @@ The remaining snippets are migrated under
 Until that work makes snippet disabling possible, setting the new option to
 `false` restores the legacy per-route annotations.
 
+### App routes on `main-ingress-app` (Referrer-Policy)
+
+The app routes of the main host (`/`, `/static`, `/public`, `/error.400.html`)
+live on `main-ingress-app`, which sends `Referrer-Policy: same-origin`
+(ORISO-Frontend#1684). Keycloak on `/auth` keeps its own `no-referrer`. The first
+upgrade from a chart where `main-ingress` still held these paths moves them:
+
+- Before it, a controller in standard mode must list `Referrer-Policy` in
+  `global-allowed-response-headers` (verify the reload), or the app routes can
+  answer 503.
+- Helm updates `main-ingress` before it creates `main-ingress-app`, so the
+  admission webhook sees no overlapping host and path. Argo CD may apply both at
+  once; if the webhook refuses `main-ingress-app`, sync again (or retry), since
+  `main-ingress` no longer holds the paths. If creating `main-ingress-app`
+  fails, the app is unrouted until the next successful upgrade or sync: fix the
+  cause and apply again.
+- To roll back to such an older chart, delete `main-ingress-app` first
+  (`kubectl -n <namespace> delete ingress main-ingress-app`), then run
+  `helm rollback`; otherwise the webhook refuses the old `main-ingress`.
+
 ### Traefik next to ingress-nginx
 
 `traefik.enabled: true` adds Traefik IngressRoutes and Middlewares for the same

@@ -44,9 +44,10 @@ Response headers apply to every path of an Ingress, and Keycloak on /auth must
 keep its own no-referrer. The Permissions-Policy is the one main-ingress sends,
 and the certificate is the one cert-manager issues for main-ingress (same secret,
 no second Certificate).
-It stays in this file, after main-ingress, and its name sorts after main-ingress:
-Helm and Argo CD then remove the paths from main-ingress before they create this
-Ingress, so the ingress-nginx admission webhook sees no overlapping host and path.
+It stays in this file after main-ingress, so Helm removes the paths from
+main-ingress before it creates this Ingress and the ingress-nginx admission
+webhook sees no overlapping host and path. Rollout, Argo CD and rollback notes:
+README, "App routes on main-ingress-app".
 */}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
