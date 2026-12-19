@@ -29,6 +29,39 @@ spec:
               number: 8080
         path: /admin
         pathType: Prefix
+      # The app routes (/, /static, /public, /error.400.html) live on
+      # main-ingress-app below, which also sends the app's Referrer-Policy.
+  tls:
+  - hosts:
+    - '{{ .Values.global.domainName }}'
+    - acme{{ .Values.global.domainName }}
+    secretName: {{ .Values.global.domainName | replace "." "-" }}-tls
+---
+{{- /*
+main-ingress-app: the app routes of the main host, split from main-ingress so
+that only the app answers with Referrer-Policy: same-origin (ORISO-Frontend#1684).
+Response headers apply to every path of an Ingress, and Keycloak on /auth must
+keep its own no-referrer. The Permissions-Policy is the one main-ingress sends,
+and the certificate is the one cert-manager issues for main-ingress (same secret,
+no second Certificate).
+It stays in this file after main-ingress, so Helm removes the paths from
+main-ingress before it creates this Ingress and the ingress-nginx admission
+webhook sees no overlapping host and path. Rollout, Argo CD and rollback notes:
+README, "App routes on main-ingress-app".
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations:
+    {{- include "oriso.ingress.permissionsPolicyAnnotation" (dict "root" . "origin" (printf "https://acme%s" .Values.global.domainName) "configMap" "frontend-response-headers" "referrerPolicy" (include "oriso.ingress.appReferrerPolicy" .)) | nindent 4 }}
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+  name: main-ingress-app
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: '{{ .Values.global.domainName }}'
+    http:
+      paths:
       - backend:
           service:
             name: frontend
@@ -60,5 +93,4 @@ spec:
   tls:
   - hosts:
     - '{{ .Values.global.domainName }}'
-    - acme{{ .Values.global.domainName }}
     secretName: {{ .Values.global.domainName | replace "." "-" }}-tls

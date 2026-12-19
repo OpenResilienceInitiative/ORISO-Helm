@@ -117,7 +117,8 @@ storybook:
 #   0. Before any upgrade: every nginx-class Ingress must live in the release
 #      namespace (the scoped controller ignores all others), and the live
 #      controller ConfigMap gets global-allowed-response-headers:
-#      Permissions-Policy and limit-req-status-code: "429"; verify the reload.
+#      "Permissions-Policy,Referrer-Policy" and limit-req-status-code: "429";
+#      verify the reload.
 #   1. --set overrides: nginxController.keepBothRbacScopes=true,
 #      nginxController.disableSnippetAnnotations=false,
 #      signoz.orisoIngress.useRouteGateway=false,

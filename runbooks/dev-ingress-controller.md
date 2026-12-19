@@ -16,6 +16,9 @@ data:
   use-http2: "false"
   log-format-upstream: '[$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent $request_time [$proxy_upstream_name] $upstream_status $req_id'
   # Standard route policies (nginxController.useStandardRoutePolicies).
+  # Charts with main-ingress-app (ORISO-Frontend#1684) also need Referrer-Policy
+  # here: "Permissions-Policy,Referrer-Policy". Add it and verify the reload
+  # BEFORE deploying such a chart; until then the value below is the live one.
   global-allowed-response-headers: "Permissions-Policy"
   limit-req-status-code: "429"
   # Same value as the chart's oriso.nginx.synapsePublicPaths (#696): only
