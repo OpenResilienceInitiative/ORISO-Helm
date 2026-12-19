@@ -357,6 +357,8 @@ userService:
 # Matrix federation identity (ADR-005 canonical server_name). Fixed across
 # environments; values.yaml.default ships a placeholder ("your-server.local").
 matrix:
+  # Requires authenticated delayed-event renewals (ElementCall #232 / #243).
+  image: "matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550"
   synapseServerName: "matrix.oriso.org"
   matrixServerName: "matrix.oriso.org"
   # Synapse CPU on Dev (2026-11-21). At the shipped 500m limit Synapse was CFS
