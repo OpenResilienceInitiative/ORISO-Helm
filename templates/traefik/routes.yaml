@@ -15,7 +15,7 @@ caseInsensitive (for rate-limited and blocked paths, as nginx matched them).
 */}}
 {{- $groups := list }}
 
-{{- /* main-ingress and account-inactivity-api-ingress */}}
+{{- /* main-ingress (without the app routes) and account-inactivity-api-ingress */}}
 {{- $mainApi := list }}
 {{- range $path := fromYamlArray (include "oriso.mainApiPaths" .) }}
 {{- $mainApi = append $mainApi (dict "kind" "prefix" "path" $path.path "service" $path.backend.service.name "port" $path.backend.service.port.number "middlewares" (concat (list "traefik-hsts" "traefik-permissions-policy-call-host") $gate)) }}
@@ -24,10 +24,16 @@ caseInsensitive (for rate-limited and blocked paths, as nginx matched them).
 {{- if not $gateEnabled }}
 {{- $main = $mainApi }}
 {{- end }}
-{{- range $item := list (list "/auth" "keycloak") (list "/admin" "admin") (list "/error.400.html" "frontend") (list "/static" "frontend") (list "/public" "frontend") (list "/" "frontend") }}
+{{- range $item := list (list "/auth" "keycloak") (list "/admin" "admin") }}
 {{- $main = append $main (dict "kind" "prefix" "path" (index $item 0) "service" (index $item 1) "port" 8080 "middlewares" (list "traefik-hsts" "traefik-permissions-policy-call-host")) }}
 {{- end }}
 {{- $groups = append $groups (dict "name" "main-ingress" "routes" $main) }}
+{{- /* frontend-ingress: the app routes, which also send the app's Referrer-Policy. */}}
+{{- $app := list }}
+{{- range $path := list "/error.400.html" "/static" "/public" "/" }}
+{{- $app = append $app (dict "kind" "prefix" "path" $path "service" "frontend" "port" 8080 "middlewares" (list "traefik-hsts" "traefik-permissions-policy-call-host" "traefik-referrer-policy-app")) }}
+{{- end }}
+{{- $groups = append $groups (dict "name" "frontend-ingress" "routes" $app) }}
 {{- if $gateEnabled }}
 {{- $groups = append $groups (dict "name" "account-inactivity-api-ingress" "routes" $mainApi) }}
 {{- end }}

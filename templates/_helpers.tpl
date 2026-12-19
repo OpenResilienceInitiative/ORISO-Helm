@@ -224,11 +224,31 @@ in templates.
 camera=(self "{{ . }}"), microphone=(self "{{ . }}"), display-capture=(self "{{ . }}")
 {{- end -}}
 
+{{- /*
+Referrer-Policy of the app's own responses (ORISO-Frontend#1684). It matches the
+<meta name="referrer"> of the app page and replaces the weaker value the frontend
+container sends. Only the frontend routes carry it: Keycloak keeps its no-referrer.
+*/ -}}
+{{- define "oriso.ingress.appReferrerPolicy" -}}
+same-origin
+{{- end -}}
+
+{{- /*
+Response headers of an Ingress: Permissions-Policy for .origin and, when
+.referrerPolicy is set, Referrer-Policy. Standard mode references the ConfigMap
+.configMap, which must hold the same headers; snippet mode sets them inline.
+more_set_headers replaces a Referrer-Policy from the backend instead of adding a
+second one (custom-headers and Traefik replace it too).
+*/ -}}
 {{- define "oriso.ingress.permissionsPolicyAnnotation" -}}
 {{- if eq (include "oriso.ingress.standardRoutePolicies" .root) "true" -}}
 nginx.ingress.kubernetes.io/custom-headers: {{ printf "%s/%s" .root.Release.Namespace .configMap | quote }}
 {{- else -}}
-nginx.ingress.kubernetes.io/configuration-snippet: {{ printf "add_header Permissions-Policy '%s' always;" (include "oriso.ingress.permissionsPolicy" .origin) | quote }}
+{{- $snippet := printf "add_header Permissions-Policy '%s' always;" (include "oriso.ingress.permissionsPolicy" .origin) -}}
+{{- with .referrerPolicy -}}
+{{- $snippet = printf "%s\nmore_set_headers \"Referrer-Policy: %s\";" $snippet . -}}
+{{- end -}}
+nginx.ingress.kubernetes.io/configuration-snippet: {{ $snippet | quote }}
 {{- end -}}
 {{- end -}}
 

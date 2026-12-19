@@ -44,6 +44,18 @@ spec:
     permissionsPolicy: {{ include "oriso.ingress.permissionsPolicy" $item.origin | quote }}
 {{- end }}
 ---
+# Referrer-Policy of frontend-ingress (the frontend-response-headers ConfigMap / snippet).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-referrer-policy-app
+  namespace: {{ $ns }}
+  labels:
+    {{- include "oriso.traefik.labels" . | nindent 4 }}
+spec:
+  headers:
+    referrerPolicy: {{ include "oriso.ingress.appReferrerPolicy" . | quote }}
+---
 # rewrite-target /$1$2$3 on /service/(...)(/|$)(.*) and the other /service routes:
 # the backends serve the same path without the /service prefix.
 apiVersion: traefik.io/v1alpha1
@@ -118,7 +130,7 @@ spec:
     accessControlAllowOriginList: ["*"]
     accessControlAllowCredentials: false
     accessControlAllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
-    accessControlAllowHeaders: [Authorization, Content-Type, Cache-Control, Pragma, Expires, X-CSRF-Token, x-csrf-token, X-Requested-With, X-WHITELIST-HEADER, acceptlanguage, accept-language, x-tenant-id, X-Tenant-Id, agencyId]
+    accessControlAllowHeaders: [Authorization, Content-Type, Cache-Control, Pragma, Expires, X-CSRF-Token, x-csrf-token, X-Requested-With, X-WHITELIST-HEADER, acceptlanguage, accept-language, x-tenant-id, X-Tenant-Id, agencyId, X-Invite-Token]
     accessControlMaxAge: 1728000
 ---
 apiVersion: traefik.io/v1alpha1

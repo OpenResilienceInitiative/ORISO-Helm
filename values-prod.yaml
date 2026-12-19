@@ -139,10 +139,10 @@ userService:
 # replaced by the end state below.
 # An installation that sets nginxController.enabled=false and uses its own
 # controller gets only the route changes. That controller must first list
-# Permissions-Policy in global-allowed-response-headers, set
+# Permissions-Policy and Referrer-Policy in global-allowed-response-headers, set
 # limit-req-status-code: "429", and carry the /_synapse path check as its own
 # server-snippet (docs/ingress-snippet-shutdown.md); otherwise the routes lose
-# the header, answer 503 instead of 429, and expose non-client /_synapse paths.
+# the headers, answer 503 instead of 429, and expose non-client /_synapse paths.
 # Disable snippets and scope its Secret access in its own configuration.
 nginxController:
   # Standard Permissions-Policy header and HTTP 429 instead of snippets.

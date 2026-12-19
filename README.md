@@ -216,8 +216,8 @@ the defaults request about 12 GiB of memory for the long-running pods.
 ### Move ingress header and rate-status snippets to controller settings
 
 Before switching routes, prepare the serving ingress-nginx controller with
-`limit-req-status-code: "429"` and add `Permissions-Policy` to its existing
-`global-allowed-response-headers` list. The status setting applies to the whole
+`limit-req-status-code: "429"` and add `Permissions-Policy` and `Referrer-Policy`
+to its existing `global-allowed-response-headers` list. The status setting applies to the whole
 controller. Preserve its other keys, including the Dev HTTP/2 mitigation and
 access-log settings, and verify the reload on every ready controller replica.
 For the standalone Dev controller, persist the keys in its own configuration.
