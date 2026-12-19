@@ -78,6 +78,16 @@ def main() -> None:
         "docker.io/livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20"
     )
 
+    from render_signoz_dev_observability_test import by_key, render as render_environment
+
+    target = "matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550"
+    for env in ("dev", "pre-dev"):
+        resources = by_key(render_environment(f"values-{env}.yaml"))
+        for key, name in [(("Deployment", "matrix-synapse"), "synapse"),
+                          (("Job", "matrixrtc-bootstrap-token"), "bootstrap")]:
+            containers = resources[key]["spec"]["template"]["spec"]["containers"]
+            assert [c["image"] for c in containers if c["name"] == name] == [target], (env, key)
+
     assert_pull_policy(render(), "Always")
     assert_pull_policy(
         render("--set-string", "global.imagePullPolicy=IfNotPresent"),
