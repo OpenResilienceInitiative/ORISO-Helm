@@ -22,7 +22,8 @@ data:
 ```
 
 For a running Dev controller, merge the one key into its existing ConfigMap.
-The controller reloads its configuration after the update.
+The controller reads this ConfigMap only at startup, so restart it afterwards
+as described in [its configuration record](dev-ingress-controller.md).
 
 ```sh
 kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type=merge \
@@ -45,8 +46,10 @@ kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type=merge \
   --patch '{"data":{"log-format-upstream":"[$time_local] \"$request_method $uri $server_protocol\" $status $body_bytes_sent $request_time [$proxy_upstream_name] $upstream_status $req_id"}}'
 ```
 
-After the reload, confirm every ready controller replica uses the generated
-`upstreaminfo` log format with `$uri` in the request line. Verify it omits
+Restart the controller as described in
+[its configuration record](dev-ingress-controller.md). Then confirm every ready
+controller replica uses the generated `upstreaminfo` log format with `$uri` in
+the request line. Verify it omits
 `$request`, `$request_uri`, and `$remote_addr`. Inspect the generated
 configuration for this check and use normal Dev requests to verify status and
 request-ID correlation. The [ingress replacement](https://github.com/OpenResilienceInitiative/ORISO-Helm/issues/537)
