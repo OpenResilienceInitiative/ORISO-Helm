@@ -2,7 +2,8 @@
 """Render guard: Synapse has no CPU limit by default (Helm #701). A 500m CFS
 limit throttled Synapse on 2026-11-21 and MatrixRTC token checks timed out
 behind it. Values without matrix.resources, or with `null`, get the chart
-default; a partial override keeps the rest of it."""
+default; a partial override keeps the rest of it. The production overlay carries a
+500m request and a 1500m ceiling as a fallback (call performance B7)."""
 
 from __future__ import annotations
 
@@ -62,6 +63,14 @@ def main() -> int:
 
     dev = render("-f", os.path.join(CHART_DIR, "values-dev.yaml"))
     assert dev == default, dev
+
+    # Production fallback (call performance B7): a 1500m ceiling that overrides a
+    # stale 500m limit in an operator's base values. The chart default has none.
+    prod = render("-f", os.path.join(CHART_DIR, "values-prod.yaml"))
+    assert prod == {
+        "requests": {"cpu": "500m", "memory": "512Mi"},
+        "limits": {"cpu": "1500m", "memory": "1Gi"},
+    }, prod
 
     fallback = render("--set", "matrix.resources=null")
     assert fallback == default, fallback

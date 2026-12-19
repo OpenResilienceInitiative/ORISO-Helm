@@ -154,6 +154,18 @@ matrix:
   # /.well-known/matrix/server from the Synapse discovery listener instead of a
   # server-snippet. On an existing install, verify port 8802 before this switch.
   routeServerDiscoveryViaSynapse: true
+  # Synapse CPU (call performance B7). Fallback only: since Helm #704 the chart
+  # default gives Synapse no CPU limit, which is the intended production state.
+  # This block is needed only if the hoster's base values still carry the old
+  # 500m limit that deep-merges over that default (on Dev, 500m throttled Synapse
+  # on 2026-11-21 and call joins failed with 503). It sets a 1500m ceiling instead.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 1500m
+      memory: 1Gi
 
 livekit:
   # Helm#289: the pin lives here too, because deploys that use this overlay load
