@@ -130,13 +130,24 @@ def check_upgrade(origin, room_id, sender, receiver):
     event = require(*sent, 200, 'send after migration')['event_id']
     read = request(origin, base + '/event/' + event, token=receiver)
     assert require(*read, 200, 'read after migration')['content'] == message
-    schedule = base + '/state/org.matrix.msc3401.call.member/creator?org.matrix.msc4140.delay=18000'
+    membership = base + '/state/org.matrix.msc3401.call.member/creator'
+    active = {'application': 'm.call', 'device_id': 'fixture'}
+    require(*request(origin, membership, active, sender, method='PUT'), 200, 'publish membership')
+    schedule = membership + '?org.matrix.msc4140.delay=18000'
     delayed = request(origin, schedule, {}, sender, method='PUT')
     delay_id = require(*delayed, 200, 'schedule delayed leave')['delay_id']
     path = '/_matrix/client/unstable/org.matrix.msc4140/delayed_events/' + delay_id
     require(*request(origin, path + '/restart', {}), 401, 'token required')
-    for action in ['restart', 'restart', 'cancel']:
-        require(*request(origin, path + '/' + action, {}, sender), 200, action)
+    # Cross the original 18s deadline with 8s of margin on the renewed timer.
+    for _ in range(2):
+        time.sleep(10)
+        require(*request(origin, path + '/restart', {}, sender), 200, 'restart')
+    state = request(origin, membership, token=receiver)
+    assert require(*state, 200, 'renewed membership') == active
+    require(*request(origin, path + '/cancel', {}, sender), 200, 'cancel')
+    time.sleep(20)
+    state = request(origin, membership, token=receiver)
+    assert require(*state, 200, 'cancelled leave must not fire') == active
 
 
 def main():
