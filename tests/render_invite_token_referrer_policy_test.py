@@ -8,6 +8,9 @@
   ingress-nginx modes (snippet and standard route policy) and on Traefik. The
   header replaces the frontend container's weaker value. Keycloak (/auth) keeps its
   own no-referrer, and /admin and the API routes keep what their backends send.
+- The app routes move from main-ingress to main-ingress-app. Helm and Argo CD must
+  update main-ingress before they create main-ingress-app, or the ingress-nginx
+  admission webhook refuses the overlapping host and path.
 """
 
 import os
@@ -163,7 +166,14 @@ def assert_traefik(docs):
         assert referrer(main_routes[path]) == [], path
 
 
+def assert_rollout_order(docs):
+    """Helm applies one kind in template order, Argo CD by name: main-ingress comes first."""
+    names = [doc["metadata"]["name"] for doc in docs if doc["kind"] == "Ingress"]
+    assert names.index("main-ingress") < names.index("main-ingress-app"), names
+
+
 def main():
+    assert_rollout_order(render())
     for overlay in OVERLAYS:
         docs = by_key(render(*overlay))
         label = "+".join(overlay) or "defaults"

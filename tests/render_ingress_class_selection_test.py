@@ -10,10 +10,10 @@ ROOT = Path(__file__).resolve().parents[1]
 LEGACY = "kubernetes.io/ingress.class"
 NGINX_CLASS_KEY = ("IngressClass", "nginx")
 LITERAL_KEY = re.compile(r'^\s*["\']?kubernetes\.io/ingress\.class["\']?\s*:', re.M)
-COMMON = ("main-ingress", "frontend-ingress", "matrix-client-ingress", "acme-challenge-ingress")
+COMMON = ("main-ingress", "main-ingress-app", "matrix-client-ingress", "acme-challenge-ingress")
 # The Permissions-Policy render contract covers its four migrated routes.
 HEADER_POLICY_ROUTES = {
-    "account-inactivity-api-ingress", "element-call-ingress", "frontend-ingress", "main-ingress",
+    "account-inactivity-api-ingress", "element-call-ingress", "main-ingress-app", "main-ingress",
 }
 OPTIONAL = (
     "media-scanner-ingress", "media-scanner-direct-media-block-ingress",

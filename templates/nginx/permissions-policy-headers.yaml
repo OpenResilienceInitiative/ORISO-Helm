@@ -15,7 +15,7 @@ metadata:
 data:
   Permissions-Policy: {{ include "oriso.ingress.permissionsPolicy" (printf "https://%s" .Values.global.domainName) | quote }}
 ---
-# frontend-ingress: the main-ingress Permissions-Policy plus the app's Referrer-Policy.
+# main-ingress-app: the main-ingress Permissions-Policy plus the app's Referrer-Policy.
 apiVersion: v1
 kind: ConfigMap
 metadata:

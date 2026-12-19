@@ -28,12 +28,12 @@ caseInsensitive (for rate-limited and blocked paths, as nginx matched them).
 {{- $main = append $main (dict "kind" "prefix" "path" (index $item 0) "service" (index $item 1) "port" 8080 "middlewares" (list "traefik-hsts" "traefik-permissions-policy-call-host")) }}
 {{- end }}
 {{- $groups = append $groups (dict "name" "main-ingress" "routes" $main) }}
-{{- /* frontend-ingress: the app routes, which also send the app's Referrer-Policy. */}}
+{{- /* main-ingress-app: the app routes, which also send the app's Referrer-Policy. */}}
 {{- $app := list }}
 {{- range $path := list "/error.400.html" "/static" "/public" "/" }}
 {{- $app = append $app (dict "kind" "prefix" "path" $path "service" "frontend" "port" 8080 "middlewares" (list "traefik-hsts" "traefik-permissions-policy-call-host" "traefik-referrer-policy-app")) }}
 {{- end }}
-{{- $groups = append $groups (dict "name" "frontend-ingress" "routes" $app) }}
+{{- $groups = append $groups (dict "name" "main-ingress-app" "routes" $app) }}
 {{- if $gateEnabled }}
 {{- $groups = append $groups (dict "name" "account-inactivity-api-ingress" "routes" $mainApi) }}
 {{- end }}

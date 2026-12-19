@@ -16,7 +16,7 @@ HEADER_ROUTES = {
     "main-ingress": "permissions-policy-call-host",
     "account-inactivity-api-ingress": "permissions-policy-call-host",
     "element-call-ingress": "permissions-policy-main-host",
-    "frontend-ingress": "frontend-response-headers",
+    "main-ingress-app": "frontend-response-headers",
 }
 LIMIT_ROUTES = (
     "keycloak-token-rate-limit-ingress",

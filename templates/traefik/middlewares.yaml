@@ -44,7 +44,7 @@ spec:
     permissionsPolicy: {{ include "oriso.ingress.permissionsPolicy" $item.origin | quote }}
 {{- end }}
 ---
-# Referrer-Policy of frontend-ingress (the frontend-response-headers ConfigMap / snippet).
+# Referrer-Policy of main-ingress-app (the frontend-response-headers ConfigMap / snippet).
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

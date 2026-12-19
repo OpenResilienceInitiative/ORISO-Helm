@@ -142,7 +142,9 @@ userService:
 # Permissions-Policy and Referrer-Policy in global-allowed-response-headers, set
 # limit-req-status-code: "429", and carry the /_synapse path check as its own
 # server-snippet (docs/ingress-snippet-shutdown.md); otherwise the routes lose
-# the headers, answer 503 instead of 429, and expose non-client /_synapse paths.
+# the headers (a custom-headers ConfigMap with a header the controller does not
+# allow can turn the app routes into 503), answer 503 instead of 429, and expose
+# non-client /_synapse paths.
 # Disable snippets and scope its Secret access in its own configuration.
 nginxController:
   # Standard Permissions-Policy header and HTTP 429 instead of snippets.

@@ -17,7 +17,6 @@ if ($request_uri ~* "^/+_synapse/(?!client(/|\?|$))") { return 404; }
   "media-scanner/media-scanner-direct-media-block-ingress.yaml"
   "nginx/account-inactivity-api-ingress.yaml"
   "nginx/element-call-ingress.yaml"
-  "nginx/frontend-ingress.yaml"
   "nginx/keycloak-token-rate-limit-ingress.yaml"
   "nginx/main-ingress.yaml"
   "nginx/matrix-client-ingress.yaml"
