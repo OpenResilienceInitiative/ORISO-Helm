@@ -367,6 +367,11 @@ spec:
                 configMapKeyRef:
                   key: KEYCLOAK_AUTH_SERVER_URL
                   name: userservice-configmap-env
+            - name: KEYCLOAK_INTERNAL_ADMIN_URL
+              valueFrom:
+                configMapKeyRef:
+                  key: KEYCLOAK_INTERNAL_ADMIN_URL
+                  name: userservice-configmap-env
             - name: KEYCLOAK_CORS
               valueFrom:
                 configMapKeyRef:
