@@ -495,7 +495,7 @@ def main() -> None:
         "values-dev.yaml"
     )
     assert dev_managed.get("browserVitalsCheck") == {
-        "enabled": True, "apiKeySecretName": BROWSER_READER_SECRET,
+        "enabled": True, "apiKeySecretName": BROWSER_READER_SECRET, "windowMinutes": 1440,
     }, "values-dev.yaml"
     for overlay in (
         "values.yaml.default",
