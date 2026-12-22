@@ -416,7 +416,7 @@ SERVER_NAME = re.compile(r"[A-Za-z0-9._:-]{1,255}")
 MEDIA_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")
 PREFIX = "/verdict/"
 # Duration as matrix-content-scanner reads result_cache.ttl: a suffix of
-# ms, s, m, h, d, w or y, or a bare number of milliseconds.
+# ms, s, m, h, d, w or y, or a bare number of seconds (as humanfriendly.parse_timespan, which matrix-content-scanner uses).
 DURATION = re.compile(r"(\d+)(ms|s|m|h|d|w|y)?")
 UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "y": 31536000}
 
@@ -426,7 +426,7 @@ def parse_duration(value):
     if not match:
         raise ValueError("unsupported duration %r" % value)
     amount, unit = int(match.group(1)), match.group(2)
-    return amount * UNITS[unit] if unit else amount / 1000.0
+    return amount * UNITS[unit] if unit else float(amount)
 
 
 def valid_ids(server_name, media_id):

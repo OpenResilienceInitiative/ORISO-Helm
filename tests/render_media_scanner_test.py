@@ -732,7 +732,8 @@ def assert_verdict_server(source: str, root: str) -> None:
     assert module.parse_duration("1h") == 3600
     assert module.parse_duration("30m") == 1800
     assert module.parse_duration("2d") == 172800
-    assert module.parse_duration("1500") == 1.5
+    assert module.parse_duration("250ms") == 0.25
+    assert module.parse_duration("1500") == 1500
     for bad in ("", "1 hour", "-1h", "h"):
         try:
             module.parse_duration(bad)
