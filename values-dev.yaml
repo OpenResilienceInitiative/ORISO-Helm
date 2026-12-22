@@ -30,6 +30,9 @@ online-counseling-mariadb:
   podDisruptionBudget:
     enabled: true
 
+frontend:
+  disallowCrawlers: true
+
 global:
   # HealthDashboard#58: the Helm image inventory on /health needs a Keycloak
   # login with the `view-helm-images` role on the `health-dashboard` client.
@@ -215,7 +218,11 @@ signoz:
   orisoDataProtection:
     signalBackup:
       enabled: false
+  # k8s.cluster.name on the collector's own metrics (Helm#764); same as signozCollector.clusterName.
+  clusterName: "oriso-dev"
   otelCollector:
+    selfTelemetry:
+      enabled: true
     ports:
       otlp-e2e:
         enabled: true
