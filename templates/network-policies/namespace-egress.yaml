@@ -147,7 +147,14 @@ spec:
 {{- end }}
 {{- end }}
 {{- /* shortcut: IPv4 only; add ::/0 (minus fc00::/7, fe80::/10) once a cluster runs dual-stack. */ -}}
-{{- range $name, $labels := get $config "internetPods" | default dict }}
+{{- $internetPods := get $config "internetPods" | default dict | deepCopy }}
+{{- /* The AI media path (media-scanner-ai) needs the same egress as media-scanner
+       (ClamAV signature updates, the AI provider), but only while it renders.
+       An explicit `media-scanner-ai: null` in internetPods still drops it. */}}
+{{- if and (eq (include "oriso.mediaScanner.aiEnabled" $) "true") (not (hasKey $internetPods "media-scanner-ai")) }}
+{{- $_ := set $internetPods "media-scanner-ai" (dict "app" "media-scanner-ai") }}
+{{- end }}
+{{- range $name, $labels := $internetPods }}
 {{- if $labels }}
 ---
 apiVersion: networking.k8s.io/v1

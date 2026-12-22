@@ -849,6 +849,9 @@ mediaScanner:           # mediaScanner.resources; not deployed on Dev, previous 
 clamav:                 # mediaScanner.clamavResources; signatures need about 1 GiB
   requests: {cpu: 200m, memory: 1Gi}
   limits: {cpu: "1", memory: 2Gi}
+mediaScannerVerdict:    # mediaScanner.verdictServerResources; stdlib HTTP server, AI path only
+  requests: {cpu: 5m, memory: 24Mi}
+  limits: {cpu: 100m, memory: 64Mi}
 
 # Observability workloads templated here (SigNoz itself: charts/signoz/values.yaml).
 k8sInfraAgent:          # signozCollector.resources (DaemonSet, one per node)

@@ -26,6 +26,11 @@ FEATURES = (
     "--set", "global.keycloak.tokenRateLimit.enabled=true",
     "--set-string", "global.keycloak.serviceTechUserId=00000000-0000-4000-8000-000000000000",
 )
+MEDIA_AI = (
+    "--set", "mediaScanner.aiCheck.enabled=true",
+    "--set", "mediaScanner.aiCheck.subProcessorAgreementSigned=true",
+    "--set-string", "mediaScanner.aiCheck.existingSecret=media-scanner-ai-key",
+)
 TRAEFIK_PEER = {"app.kubernetes.io/name": "traefik"}
 LIFECYCLE = {
     "matrixrtcLifecycle.enabled": "true",
@@ -200,6 +205,22 @@ def assert_service_origins(docs, scheme):
     cors = next(d for d in tdocs if d["metadata"]["name"] == "traefik-cors-service")["spec"]["headers"]
     assert cors["accessControlAllowOriginList"] == [origin] and cors["accessControlAllowCredentials"] is False
 
+def assert_media_ai_routes(docs):
+    """The AI media path (ORISO-Frontend#2976) mirrors its NGINX Ingress: /_media_ai is rewritten away."""
+    tdocs = traefik_docs(docs)
+    assert any(d["kind"] == "IngressRoute" and d["metadata"]["name"] == "media-scanner-ai-ingress-traefik" for d in tdocs)
+    scanner = find_route(tdocs, "/_media_ai/(_matrix/media_proxy/unstable/.*)")
+    verdict = find_route(tdocs, "/_media_ai/(verdict/.*)")
+    assert scanner["services"] == [{"name": "media-scanner-ai", "port": 8080}]
+    assert verdict["services"] == [{"name": "media-scanner-ai", "port": 8081}]
+    for route in (scanner, verdict):
+        assert middleware_names(route) == ["traefik-hsts", "traefik-rewrite-media-ai"], route["match"]
+    rewrite = next(d for d in tdocs if d["metadata"]["name"] == "traefik-rewrite-media-ai")["spec"]["replacePathRegex"]
+    assert rewrite == {"regex": "^/_media_ai/(.*)$", "replacement": "/$1"}
+    ingress = by_key(docs)[("Ingress", "media-scanner-ai-ingress")]
+    assert ingress["metadata"]["annotations"]["nginx.ingress.kubernetes.io/rewrite-target"] == "/$1"
+
+
 def main():
     assert_off_by_default()
 
@@ -219,6 +240,8 @@ def main():
     assert_network_policies(k3s, ["kube-system", "caritas"])
     same_ns = render(*dev_features, helm_args=(*ON, "--set", "networkPolicies.namespaceIngress.enabled=true", "--set-string", "traefik.controller.namespace="))
     assert_network_policies(same_ns, ["caritas"])
+
+    assert_media_ai_routes(render(*dev_features, helm_args=(*FEATURES, *ON, *MEDIA_AI)))
 
     issuer = by_key(render(helm_args=("--set-string", "cert-manager.http01IngressClass=traefik")))[("ClusterIssuer", "letsencrypt-prod")]
     assert issuer["spec"]["acme"]["solvers"][0]["http01"]["ingress"]["class"] == "traefik"

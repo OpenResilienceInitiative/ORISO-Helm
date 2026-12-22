@@ -382,6 +382,10 @@ mediaScanner:
   requestSecret:
     existingSecret: ""
     key: "request-secret"
+  # AI image check (ADR-019, ORISO-Frontend#2976). Enabling it adds a second,
+  # separate path (media-scanner-ai, served under /_media_ai); the base
+  # media-scanner stays virus-only. Clients use the AI path only in rooms whose
+  # Admin switch is on. See docs/media-scanner.md.
   aiCheck:
     enabled: false
     subProcessorAgreementSigned: false
@@ -397,6 +401,8 @@ mediaScanner:
   # (e.g. only limits.memory); `{}` keeps the default.
   resources: {}
   clamavResources: {}
+  # Verdict sidecar of the AI path (media-scanner-ai); default `mediaScannerVerdict`.
+  verdictServerResources: {}
 
 # ---------- Infrastructure Services ----------------------------------------------------------------------------------
 
@@ -463,7 +469,8 @@ networkPolicies:
       addonservice: {app: addonservice}
       # Push and federation
       matrix-synapse: {app: matrix-synapse}
-      # ClamAV signature updates and the AI scanning API
+      # ClamAV signature updates. The AI media path (media-scanner-ai, also the
+      # AI provider) is added automatically while it renders.
       media-scanner: {app: media-scanner}
       # WebRTC media when LiveKit runs without hostNetwork
       livekit: {app: livekit}

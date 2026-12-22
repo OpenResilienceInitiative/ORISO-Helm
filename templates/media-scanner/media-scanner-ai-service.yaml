@@ -1,0 +1,22 @@
+{{- if eq (include "oriso.mediaScanner.aiEnabled" .) "true" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: media-scanner-ai
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: media-scanner-ai
+spec:
+  type: ClusterIP
+  selector:
+    app: media-scanner-ai
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+    - name: verdict
+      port: {{ include "oriso.mediaScanner.verdictPort" . }}
+      targetPort: verdict
+      protocol: TCP
+{{- end }}

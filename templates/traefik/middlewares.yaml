@@ -64,6 +64,7 @@ spec:
   (dict "name" "matrix-compat" "regex" "^/sessions/.*/service/matrix/(.*)$" "replacement" "/matrix/$1")
   (dict "name" "livekit-sfu" "regex" "^/livekit/sfu/?(.*)$" "replacement" "/$1")
   (dict "name" "storybook" "regex" "^/storybook-(admin|frontend)/(.*)$" "replacement" "/$2")
+  (dict "name" "media-ai" "regex" "^/_media_ai/(.*)$" "replacement" "/$1")
   (dict "name" "signoz-mcp" "regex" "^/signoz-mcp(/|$)(.*)$" "replacement" "/$2") }}
 ---
 apiVersion: traefik.io/v1alpha1

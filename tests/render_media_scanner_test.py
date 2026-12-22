@@ -11,15 +11,29 @@ accident and expensive to notice in production:
   4. Fail-closed routing — downloads go to the scanner, the unscanned route is
      closed, and the AI check cannot be switched on without a recorded
      sub-processor agreement.
+
+The AI path (ORISO-Frontend#2976) is a second scanner beside the virus-only
+base path. Its scripts are extracted from the rendered ConfigMap and run here
+against a fake clamd and a fake vision provider, so the exit codes and the
+verdict words are proven, not just rendered.
 """
 
 from __future__ import annotations
 
+import http.client
+import http.server
+import importlib.util
+import json
 import os
 import shutil
+import socket
+import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 import yaml
 
@@ -32,7 +46,20 @@ TEMPLATES = [
     "templates/media-scanner/media-scanner-service.yaml",
     "templates/media-scanner/media-scanner-ingress.yaml",
     "templates/media-scanner/media-scanner-direct-media-block-ingress.yaml",
+    "templates/media-scanner/_media-scanner.tpl",
+    "templates/media-scanner/media-scanner-ai-configmap.yaml",
+    "templates/media-scanner/media-scanner-ai-deployment.yaml",
+    "templates/media-scanner/media-scanner-ai-service.yaml",
+    "templates/media-scanner/media-scanner-ai-ingress.yaml",
 ]
+AI_OBJECTS = [
+    ("Deployment", "media-scanner-ai"),
+    ("Service", "media-scanner-ai"),
+    ("ConfigMap", "media-scanner-ai-config"),
+    ("Ingress", "media-scanner-ai-ingress"),
+]
+AI_URL_KEYS = ("VITE_MEDIA_SCANNER_AI_URL", "VITE_MEDIA_SCANNER_AI_VERDICT_URL")
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
 FIXTURES = os.path.join(CHART_DIR, "tests", "fixtures")
 CLAMAV_VALUES = os.path.join(FIXTURES, "values-media-scanner-clamav.yaml")
 AI_VALUES = os.path.join(FIXTURES, "values-media-scanner-ai.yaml")
@@ -107,10 +134,16 @@ def assert_off_by_default(chart: str) -> None:
     ]:
         assert find(documents, kind, name) is None, "%s/%s renders without opt-in" % (kind, name)
 
+    for kind, name in AI_OBJECTS:
+        assert find(documents, kind, name) is None, "%s/%s renders without opt-in" % (kind, name)
+
     frontend = get(documents, "ConfigMap", "frontend-configmap")
     assert frontend["data"]["VITE_MEDIA_SCANNER_URL"] == "", (
         "clients must not be pointed at a scanner that is not deployed"
     )
+    for key in AI_URL_KEYS:
+        assert frontend["data"][key] == "", "%s must be empty without the AI path" % key
+    assert frontend["data"]["VITE_MEDIA_SCANNER_IMAGE_CHECK"] == "false"
 
 
 def assert_images_pinned(deployment: dict) -> None:
@@ -198,7 +231,9 @@ def assert_clamav_only(chart: str) -> None:
 
     scan_script = config_map["data"]["scan.py"]
     assert "zINSTREAM" in scan_script, "the scan must actually talk to clamd"
-    assert "ai-check.py" not in scan_script, "the AI check must not run while it is switched off"
+    assert_virus_only(config_map)
+    for kind, name in AI_OBJECTS:
+        assert find(documents, kind, name) is None, "%s/%s renders with the AI check off" % (kind, name)
 
     # Downloads reach the scanner, not Synapse.
     ingress = get(documents, "Ingress", "media-scanner-ingress")
@@ -236,6 +271,17 @@ def assert_clamav_only(chart: str) -> None:
         frontend["data"]["VITE_MEDIA_SCANNER_URL"]
         == "https://pre-dev.oriso.internal/_matrix/media_proxy/unstable"
     )
+    for key in AI_URL_KEYS:
+        assert frontend["data"][key] == "", "%s must be empty without the AI path" % key
+    assert frontend["data"]["VITE_MEDIA_SCANNER_IMAGE_CHECK"] == "false"
+
+
+def assert_virus_only(config_map: dict) -> None:
+    """The base path never runs, mounts or ships the AI check."""
+    scan_script = config_map["data"]["scan.py"]
+    assert "ai-check" not in scan_script, "the base scanner must stay virus-only"
+    assert "/verdicts" not in scan_script, "the base scanner records no verdicts"
+    assert "ai-check.py" not in config_map["data"], "the base ConfigMap must not ship the AI check"
 
 
 def assert_missing_request_secret_refuses(chart: str, scratch: str) -> None:
@@ -277,13 +323,422 @@ def assert_ai_gate(chart: str, scratch: str) -> None:
     error = render_error(chart, keyless)
     assert "aiCheck.existingSecret" in error, error
 
-    documents = render(chart, AI_VALUES)
-    config_map = get(documents, "ConfigMap", "media-scanner-config")
-    assert "ai-check.py" in config_map["data"]["scan.py"], "the AI check must run once it is gated in"
+    # A gate that fails must also keep the AI path from rendering at all.
+    for values in (unsigned, keyless):
+        assert "media-scanner-ai" not in helm_template(chart, values).stdout
 
-    deployment = get(documents, "Deployment", "media-scanner")
-    volumes = {volume["name"]: volume for volume in deployment["spec"]["template"]["spec"]["volumes"]}
+
+def containers_by_name(deployment: dict) -> dict:
+    return {container["name"]: container for container in deployment["spec"]["template"]["spec"]["containers"]}
+
+
+def assert_ai_path(chart: str) -> None:
+    documents = render(chart, AI_VALUES)
+
+    # The base path stays virus-only even with the AI check switched on.
+    assert_virus_only(get(documents, "ConfigMap", "media-scanner-config"))
+    base = get(documents, "Deployment", "media-scanner")
+    base_volumes = {volume["name"] for volume in base["spec"]["template"]["spec"]["volumes"]}
+    assert "ai-secret" not in base_volumes and "verdicts" not in base_volumes
+    assert set(containers_by_name(base)) == {"content-scanner", "clamav"}
+
+    deployment = get(documents, "Deployment", "media-scanner-ai")
+    assert deployment["spec"]["selector"]["matchLabels"] == {"app": "media-scanner-ai"}
+    assert_clamav_runs_unprivileged(deployment)
+    assert_scanner_entrypoint_replaced(deployment)
+    assert_secrets_by_reference(documents, deployment)
+    containers = containers_by_name(deployment)
+    assert set(containers) == {"content-scanner", "clamav", "verdict-server"}
+    for container in containers.values():
+        assert "@sha256:" in container["image"], "%s is not pinned by digest" % container["name"]
+
+    pod = deployment["spec"]["template"]["spec"]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    volumes = {volume["name"]: volume for volume in pod["volumes"]}
     assert volumes["ai-secret"]["secret"]["secretName"] == "media-scanner-ai-key"
+    assert "emptyDir" in volumes["verdicts"], "verdicts must live in a pod-local emptyDir"
+    assert volumes["scripts"]["configMap"]["name"] == "media-scanner-ai-config"
+
+    scanner = containers["content-scanner"]
+    assert {"name": "verdicts", "mountPath": "/verdicts"} in scanner["volumeMounts"]
+
+    verdict = containers["verdict-server"]
+    assert verdict["image"] == containers["content-scanner"]["image"], "reuse the pinned scanner image"
+    assert verdict["command"] == ["python", "/scripts/verdict-server.py"]
+    assert verdict["args"] == ["--directory", "/verdicts", "--port", "8081", "--ttl", "1h"]
+    assert verdict["securityContext"]["readOnlyRootFilesystem"] is True
+    assert verdict["securityContext"]["allowPrivilegeEscalation"] is False
+    assert verdict["securityContext"]["capabilities"]["drop"] == ["ALL"]
+    for probe in ("readinessProbe", "livenessProbe"):
+        assert verdict[probe]["httpGet"] == {"path": "/healthz", "port": 8081}
+    assert verdict["resources"]["limits"]["memory"] and verdict["resources"]["requests"]["cpu"]
+    mounts = {mount["name"]: mount for mount in verdict["volumeMounts"]}
+    assert set(mounts) == {"verdict-script", "verdicts"}, "the sidecar must not see the API key"
+
+    config_map = get(documents, "ConfigMap", "media-scanner-ai-config")
+    config = yaml.safe_load(config_map["data"]["config.yaml"])
+    assert config["result_cache"]["exit_codes_to_ignore"] == [2], "only failed checks stay uncached"
+    assert config["scan"]["temp_directory"] == "/tmp/mcs"
+    assert "/scripts/ai-check.py" in config_map["data"]["scan.py"], "the AI path must run the AI check"
+    assert "UNSURE" in config_map["data"]["ai-check.py"]
+
+    service = get(documents, "Service", "media-scanner-ai")
+    assert service["spec"]["selector"] == {"app": "media-scanner-ai"}
+    assert {(port["port"], str(port["targetPort"])) for port in service["spec"]["ports"]} == {
+        (8080, "8080"), (8081, "verdict"),
+    }
+
+    ingress = get(documents, "Ingress", "media-scanner-ai-ingress")
+    annotations = ingress["metadata"]["annotations"]
+    assert annotations["nginx.ingress.kubernetes.io/rewrite-target"] == "/$1"
+    assert annotations["nginx.ingress.kubernetes.io/use-regex"] == "true"
+    assert not any(name.endswith("-snippet") for name in annotations)
+    assert ingress["spec"]["ingressClassName"] == "nginx"
+    routes = {
+        path["path"]: (path["backend"]["service"]["name"], path["backend"]["service"]["port"]["number"])
+        for path in ingress["spec"]["rules"][0]["http"]["paths"]
+    }
+    assert routes == {
+        "/_media_ai/(_matrix/media_proxy/unstable/.*)": ("media-scanner-ai", 8080),
+        "/_media_ai/(verdict/.*)": ("media-scanner-ai", 8081),
+    }
+
+    # The direct Synapse route stays closed and the base route unchanged.
+    blocker = get(documents, "Ingress", "media-scanner-direct-media-block-ingress")
+    assert len(blocker["spec"]["rules"][0]["http"]["paths"]) == 8
+    assert [path["path"] for path in get(documents, "Ingress", "media-scanner-ingress")["spec"]["rules"][0]["http"]["paths"]] == ["/_matrix/media_proxy"]
+
+    frontend = get(documents, "ConfigMap", "frontend-configmap")["data"]
+    assert frontend["VITE_MEDIA_SCANNER_URL"] == "https://pre-dev.oriso.internal/_matrix/media_proxy/unstable"
+    assert frontend["VITE_MEDIA_SCANNER_AI_URL"] == "https://pre-dev.oriso.internal/_media_ai/_matrix/media_proxy/unstable"
+    assert frontend["VITE_MEDIA_SCANNER_AI_VERDICT_URL"] == "https://pre-dev.oriso.internal/_media_ai/verdict"
+    assert frontend["VITE_MEDIA_SCANNER_IMAGE_CHECK"] == "false", "the base scanner is virus-only"
+
+
+# --- Runtime checks of the rendered scripts ---------------------------------
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def substitute(source: str, replacements: dict) -> str:
+    for old, new in replacements.items():
+        assert source.count(old) == 1, "expected exactly one %r in the rendered script" % old
+        source = source.replace(old, new)
+    return source
+
+
+class FakeClamd(socketserver.ThreadingTCPServer):
+    """Speaks clamd's INSTREAM protocol and answers `reply`."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self):
+        self.reply = b"stream: OK\0"
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(inner):
+                stream = inner.request.makefile("rb")
+                assert stream.read(10) == b"zINSTREAM\0"
+                while True:
+                    (length,) = struct.unpack("!L", stream.read(4))
+                    if not length:
+                        break
+                    stream.read(length)
+                inner.request.sendall(self.reply)
+
+        super().__init__(("127.0.0.1", 0), Handler)
+
+
+class FakeProvider(http.server.ThreadingHTTPServer):
+    """A vision provider whose answer the test sets per case."""
+
+    daemon_threads = True
+
+    def __init__(self):
+        self.status = 200
+        self.answer = "SAFE"
+        self.raw = None
+        self.requests = []
+        provider = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(inner):
+                provider.requests.append(inner.rfile.read(int(inner.headers["Content-Length"])))
+                body = provider.raw if provider.raw is not None else json.dumps(
+                    {"choices": [{"message": {"content": provider.answer}}]}).encode()
+                inner.send_response(provider.status)
+                inner.send_header("Content-Length", str(len(body)))
+                inner.end_headers()
+                inner.wfile.write(body)
+
+            def log_message(inner, *args):
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+
+
+def serve(server) -> None:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def run_script(script: str, argument: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, script, argument], capture_output=True, text=True, timeout=60)
+
+
+def write_file(path: str, payload: bytes) -> str:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(payload)
+    return path
+
+
+def assert_scripts_behave(chart: str, scratch: str) -> None:
+    clamd = FakeClamd()
+    provider = FakeProvider()
+    serve(clamd)
+    serve(provider)
+    try:
+        values = write_values(
+            scratch,
+            "ai-runtime.yaml",
+            "global:\n  domainName: pre-dev.oriso.internal\n"
+            "mediaScanner:\n"
+            "  enabled: true\n"
+            "  requestSecret:\n"
+            "    existingSecret: media-scanner-request-secret\n"
+            "  aiCheck:\n"
+            "    enabled: true\n"
+            "    subProcessorAgreementSigned: true\n"
+            "    existingSecret: media-scanner-ai-key\n"
+            "    timeoutSeconds: 5\n"
+            "    endpoint: http://127.0.0.1:%d/v1/chat/completions\n" % provider.server_address[1],
+        )
+        documents = render(chart, values)
+        ai_data = get(documents, "ConfigMap", "media-scanner-ai-config")["data"]
+        base_data = get(documents, "ConfigMap", "media-scanner-config")["data"]
+
+        root = os.path.join(scratch, "runtime")
+        scripts = os.path.join(root, "scripts")
+        media_root = os.path.join(root, "mcs")
+        verdicts = os.path.join(root, "verdicts")
+        os.makedirs(scripts)
+        os.makedirs(verdicts)
+        key_path = write_file(os.path.join(root, "secrets", "api-key"), b"test-key\n")
+        ai_check = os.path.join(scripts, "ai-check.py")
+        with open(ai_check, "w", encoding="utf-8") as handle:
+            handle.write(substitute(ai_data["ai-check.py"], {'"/secrets/api-key"': repr(key_path)}))
+        clamd_port = "CLAMD_PORT = %d" % clamd.server_address[1]
+        ai_scan = os.path.join(scripts, "scan-ai.py")
+        with open(ai_scan, "w", encoding="utf-8") as handle:
+            handle.write(substitute(ai_data["scan.py"], {
+                "CLAMD_PORT = 3310": clamd_port,
+                '"/scripts/ai-check.py"': repr(ai_check),
+                'MEDIA_ROOT = "/tmp/mcs"': "MEDIA_ROOT = %r" % media_root,
+                'VERDICT_DIR = "/verdicts"': "VERDICT_DIR = %r" % verdicts,
+            }))
+        base_scan = os.path.join(scripts, "scan-base.py")
+        with open(base_scan, "w", encoding="utf-8") as handle:
+            handle.write(substitute(base_data["scan.py"], {"CLAMD_PORT = 3310": clamd_port}))
+
+        def scan(case, *, clamd_reply=b"stream: OK\0", answer="SAFE", status=200, raw=None,
+                 payload=PNG, script=ai_scan):
+            clamd.reply, provider.answer, provider.status, provider.raw = clamd_reply, answer, status, raw
+            path = write_file(os.path.join(media_root, "matrix.test", case), payload)
+            return run_script(script, path)
+
+        def verdict_of(case):
+            with open(os.path.join(verdicts, "matrix.test", case), encoding="ascii") as handle:
+                return handle.read().strip()
+
+        cases = [
+            # case, kwargs, exit code, verdict word
+            ("safe", {"answer": "SAFE"}, 0, "clean"),
+            ("unsafe", {"answer": "UNSAFE"}, 1, "unsafe"),
+            ("unsure", {"answer": "UNSURE"}, 3, "uncertain"),
+            ("unsure_padded", {"answer": " unsure\n"}, 3, "uncertain"),
+            ("chatty", {"answer": "I cannot tell if this is SAFE"}, 2, "unavailable"),
+            ("provider_500", {"status": 500}, 2, "unavailable"),
+            ("provider_garbage", {"raw": b"not json"}, 2, "unavailable"),
+            ("provider_schema", {"raw": b"{}"}, 2, "unavailable"),
+            ("virus", {"clamd_reply": b"stream: Eicar-Test-Signature FOUND\0"}, 1, "virus"),
+            ("clamd_garbled", {"clamd_reply": b"what\0"}, 2, "unavailable"),
+            ("not_an_image", {"payload": b"%PDF-1.4 hello"}, 0, "clean"),
+        ]
+        for case, kwargs, code, word in cases:
+            result = scan(case, **kwargs)
+            assert result.returncode == code, "%s: exit %s, expected %s\n%s" % (case, result.returncode, code, result.stderr)
+            assert verdict_of(case) == word, "%s: verdict %r, expected %r" % (case, verdict_of(case), word)
+        assert b"UNSURE" in provider.requests[0], "the prompt must offer the UNSURE answer"
+
+        # A virus never reaches the provider.
+        before = len(provider.requests)
+        scan("virus_again", clamd_reply=b"stream: Eicar-Test-Signature FOUND\0")
+        assert len(provider.requests) == before, "ClamAV hits must not be sent to the provider"
+
+        # Provider unreachable: render-independent, point the AI check at a closed port.
+        unreachable = os.path.join(scripts, "ai-check-unreachable.py")
+        with open(unreachable, "w", encoding="utf-8") as handle:
+            with open(ai_check, encoding="utf-8") as source:
+                handle.write(source.read().replace(
+                    "127.0.0.1:%d" % provider.server_address[1], "127.0.0.1:%d" % free_port()))
+        path = write_file(os.path.join(media_root, "matrix.test", "unreachable"), PNG)
+        result = run_script(unreachable, path)
+        assert result.returncode == 2, "an unreachable provider is a failed check: %s" % result.stderr
+
+        # clamd down: a failed check, recorded as unavailable.
+        clamd.shutdown()
+        clamd.server_close()
+        result = scan("clamd_down")
+        assert result.returncode == 2 and verdict_of("clamd_down") == "unavailable", result.stderr
+
+        # Unexpected path layouts: the scan still decides, but nothing is written.
+        clamd_up = FakeClamd()
+        serve(clamd_up)
+        with open(ai_scan, encoding="utf-8") as handle:
+            relocated = handle.read().replace(clamd_port, "CLAMD_PORT = %d" % clamd_up.server_address[1])
+        with open(ai_scan, "w", encoding="utf-8") as handle:
+            handle.write(relocated)
+        listing = sorted(os.listdir(verdicts))
+        deep = write_file(os.path.join(media_root, "matrix.test", "nested", "file"), PNG)
+        result = run_script(ai_scan, deep)
+        assert result.returncode == 0, result.stderr
+        assert sorted(os.listdir(verdicts)) == listing
+        assert not os.path.exists(os.path.join(verdicts, "matrix.test", "nested"))
+        clamd_up.shutdown()
+        clamd_up.server_close()
+
+        spec = importlib.util.spec_from_file_location("scan_ai", ai_scan)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        assert module.media_key(media_root + "/matrix.test:8448/AbC_d-1") == ("matrix.test:8448", "AbC_d-1")
+        for bad in ("/elsewhere/matrix.test/abc", media_root + "/../abc", media_root + "/./abc",
+                    media_root + "/matrix.test/a.b", media_root + "/matrix.test/a/b",
+                    media_root + "/matrix test/abc", media_root + "/matrix.test/", media_root + "//abc",
+                    media_root + "/matrix.test/abc%2F"):
+            assert module.media_key(bad) is None, "media_key accepted %r" % bad
+
+        # The base path: ClamAV decides alone and nothing is recorded.
+        clamd_base = FakeClamd()
+        serve(clamd_base)
+        with open(base_scan, encoding="utf-8") as handle:
+            moved = handle.read().replace(clamd_port, "CLAMD_PORT = %d" % clamd_base.server_address[1])
+        with open(base_scan, "w", encoding="utf-8") as handle:
+            handle.write(moved)
+        before = len(provider.requests)
+        path = write_file(os.path.join(media_root, "matrix.test", "base"), PNG)
+        assert run_script(base_scan, path).returncode == 0
+        clamd_base.reply = b"stream: Eicar-Test-Signature FOUND\0"
+        assert run_script(base_scan, path).returncode == 1
+        assert len(provider.requests) == before, "the base path must never call the provider"
+        assert not os.path.exists(os.path.join(verdicts, "matrix.test", "base"))
+        clamd_base.shutdown()
+        clamd_base.server_close()
+
+        assert_verdict_server(ai_data["verdict-server.py"], os.path.join(scratch, "verdict-runtime"))
+    finally:
+        provider.shutdown()
+        provider.server_close()
+
+
+def request(port: int, method: str, path: str) -> tuple[int, dict, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request(method, path)
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        connection.close()
+
+
+def assert_verdict_server(source: str, root: str) -> None:
+    script = write_file(os.path.join(root, "verdict-server.py"), source.encode("utf-8"))
+    directory = os.path.join(root, "verdicts")
+    os.makedirs(directory)
+    write_file(os.path.join(root, "secret.txt"), b"clean\n")  # outside the store
+    for media_id, word in (("clean1", "clean"), ("virus1", "virus"), ("unsafe1", "unsafe"),
+                           ("unsure1", "uncertain"), ("failed1", "unavailable"), ("odd1", "maybe")):
+        write_file(os.path.join(directory, "matrix.test", media_id), word.encode() + b"\n")
+    expired = write_file(os.path.join(directory, "matrix.test", "expired1"), b"clean\n")
+    old = time.time() - 7200
+    os.utime(expired, (old, old))
+    os.symlink(os.path.join(root, "secret.txt"), os.path.join(directory, "matrix.test", "link1"))
+
+    port = free_port()
+    process = subprocess.Popen(
+        [sys.executable, script, "--directory", directory, "--port", str(port), "--ttl", "1h",
+         "--prune-interval", "0.2"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        for _ in range(100):
+            try:
+                if request(port, "GET", "/healthz")[0] == 200:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise AssertionError("verdict-server did not start: %s" % process.stderr.read1())
+
+        for media_id, word in (("clean1", "clean"), ("virus1", "virus"), ("unsafe1", "unsafe"),
+                               ("unsure1", "uncertain"), ("failed1", "unavailable")):
+            status, headers, body = request(port, "GET", "/verdict/matrix.test/%s" % media_id)
+            assert status == 200, (media_id, status)
+            assert json.loads(body) == {"verdict": word}
+            assert headers["Content-Type"] == "application/json"
+            assert headers["Cache-Control"] == "no-store"
+
+        for path in ("/verdict/matrix.test/missing", "/verdict/matrix.test/expired1",
+                     "/verdict/matrix.test/odd1", "/verdict/matrix.test/link1", "/verdict/other.test/clean1",
+                     "/", "/verdicts"):
+            assert request(port, "GET", path)[0] == 404, path
+
+        for path in ("/verdict/../secret.txt", "/verdict/..%2Fsecret.txt", "/verdict/../../etc/passwd",
+                     "/verdict/matrix.test/../../secret.txt", "/verdict/..", "/verdict/../secret",
+                     "/verdict/./clean1", "/verdict/matrix.test/clean1.", "/verdict/matrix.test/%2e%2e",
+                     "/verdict/matrix.test", "/verdict/matrix.test/", "/verdict//clean1",
+                     "/verdict/matrix.test/clean1/extra", "/verdict/matrix%20test/clean1"):
+            status, headers, body = request(port, "GET", path)
+            assert status == 400, (path, status)
+            assert b"clean" not in body and headers["Cache-Control"] == "no-store"
+
+        assert request(port, "GET", "/verdict/matrix.test/clean1?x=1")[0] == 200
+        for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
+            status, headers, _ = request(port, method, "/verdict/matrix.test/clean1")
+            assert status == 405 and headers.get("Allow") == "GET", (method, status)
+        assert os.path.exists(os.path.join(directory, "matrix.test", "clean1")), "a request must never delete"
+
+        # Pruning: entries older than the TTL disappear; fresh ones stay.
+        for _ in range(50):
+            if not os.path.exists(expired):
+                break
+            time.sleep(0.1)
+        assert not os.path.exists(expired), "expired verdicts must be pruned"
+        assert os.path.exists(os.path.join(directory, "matrix.test", "clean1"))
+        assert os.path.exists(os.path.join(root, "secret.txt")), "pruning must stay inside the store"
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+        process.stdout.close()
+        process.stderr.close()
+
+    spec = importlib.util.spec_from_file_location("verdict_server", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.parse_duration("1h") == 3600
+    assert module.parse_duration("30m") == 1800
+    assert module.parse_duration("2d") == 172800
+    assert module.parse_duration("1500") == 1.5
+    for bad in ("", "1 hour", "-1h", "h"):
+        try:
+            module.parse_duration(bad)
+        except ValueError:
+            continue
+        raise AssertionError("parse_duration accepted %r" % bad)
 
 
 def assert_staged_rollout(chart: str, scratch: str) -> None:
@@ -311,6 +766,8 @@ def main() -> None:
         assert_clamav_only(chart)
         assert_missing_request_secret_refuses(chart, temporary_directory)
         assert_ai_gate(chart, temporary_directory)
+        assert_ai_path(chart)
+        assert_scripts_behave(chart, temporary_directory)
         assert_staged_rollout(chart, temporary_directory)
     finally:
         shutil.rmtree(temporary_directory, ignore_errors=True)
