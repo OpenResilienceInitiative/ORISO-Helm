@@ -402,7 +402,7 @@ def assert_dev_alias(
             }},
             "signozCollector": {"enabled": False},
             "signoz": {
-                "orisoObservability": {"enabled": False},
+                "orisoObservability": {"enabled": False, "browserVitalsCheck": {"enabled": False}},
                 "signoz-otel-gateway": {"enabled": False},
                 "otelCollector": {
                     "replicaCount": 0,
