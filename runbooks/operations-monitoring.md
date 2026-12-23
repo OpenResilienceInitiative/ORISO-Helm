@@ -213,7 +213,7 @@ exact names in SigNoz after instrumenting**, and adjust the alert queries.
 
 | Signal | Source / metric | Threshold | Severity | First response |
 |---|---|---|---|---|
-| 5xx rate at the ingress | `nginx_ingress_controller_requests{status=~"5.."}` / all requests | > 2% over 5 min | **P1** | Check ip-anonymizer first (see below), then which ingress (`ingress` label) returns the errors, then that service's logs |
+| 5xx rate at the ingress | `nginx_ingress_controller_requests{status=~"5.."}`, or on Traefik `traefik_service_requests_total` and `traefik_entrypoint_requests_total` with `code=~"5.."`, / all requests | > 2% over 5 min | **P1** | Check ip-anonymizer first (see below), then which ingress (`ingress` label) returns the errors, then that service's logs |
 | p95 latency at the ingress | `nginx_ingress_controller_request_duration_seconds` | > 2 s over 10 min | P2 | Find the slow ingress; check that backend's latency and the database |
 | ip-anonymizer not available | deployment available replicas | < 1 for 1 min | **P1** | Every request depends on it (fail-closed on purpose). Restart it; **never** remove the auth-url from nginx to "get it working", that switches anonymization off |
 | ip-anonymizer auth errors | nginx error log `auth request unexpected status` or `could not be resolved` | > 0 over 5 min | **P1** | This once caused a full outage (DNS name without `.svc.cluster.local`): nginx answered every request with 500. Check the `global-auth-url` in the `ingress-nginx-controller` ConfigMap |

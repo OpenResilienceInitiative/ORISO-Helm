@@ -139,6 +139,20 @@ class AssetContractTest(unittest.TestCase):
                 self.assertEqual(rule["labels"]["severity"], "critical")
                 self.assertEqual(rule["condition"]["thresholds"]["spec"][0]["target"], 0)
 
+    def test_ingress_errors_cover_nginx_and_traefik(self) -> None:
+        for guarded in (False, True):
+            with self.subTest(guarded=guarded):
+                query = MODULE._platform_query("platform-ingress-5xx", "dev", "oriso-dev", guarded=guarded)["query"]
+                for metric in ("nginx_ingress_controller_requests", "traefik_service_requests_total",
+                               "traefik_entrypoint_requests_total"):
+                    selector = f'{{"{metric}","deployment.environment"="dev","k8s.cluster.name"="oriso-dev",'
+                    self.assertIn(selector, query)
+                # Traefik counts missing pods and failed auth checks only here.
+                self.assertIn('"entrypoint"=~"web|websecure"', query)
+                self.assertIn('"service"!~".+@internal"', query)
+        self.assertEqual(query.count('"code"=~"5[0-9]{2}"'), 2)
+        self.assertEqual(query.count('"status"=~"5[0-9]{2}"'), 1)
+
     def test_keycloak_failure_spike_uses_scoped_scrapes_and_disjoint_baseline(self) -> None:
         slug = "platform-keycloak-login-failures"
         _, alerts = MODULE.load_assets(ASSETS, platform_alerts=True)

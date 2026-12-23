@@ -32,7 +32,7 @@ DEPLOYMENT_IDENTITY_SLUG = "deployment-identity-mismatch"
 NODE_NOT_READY_SLUG = "platform-node-not-ready"
 HEARTBEAT_SLUG = "signoz-heartbeat"
 PLATFORM_SCOPE = ("deployment.environment", "k8s.cluster.name")
-CRITICAL_DEPLOYMENTS = "ingress-nginx-controller|ip-anonymizer|keycloak|userservice|matrix-synapse|frontend"
+CRITICAL_DEPLOYMENTS = "ingress-nginx-controller|traefik|ip-anonymizer|keycloak|userservice|matrix-synapse|frontend"
 DATASTORE_RECEIVER_SCOPE = ',"oriso.signal.source"="datastore-receiver","k8s.namespace.name"="caritas"'
 # Rules declare the exported signals and the only labels carried to Slack.
 PLATFORM_SIGNALS = {
@@ -75,8 +75,10 @@ PLATFORM_SIGNALS = {
     },
     "platform-ingress-5xx": {
         "kind": "ingress", "fields": ("namespace", "ingress"),
-        "metrics": ("nginx_ingress_controller_requests",),
-        "match": ',"service.name"="ingress-nginx","namespace"!="","ingress"!="","status"=~"[1-5][0-9]{2}"',
+        "metrics": (
+            "nginx_ingress_controller_requests", "traefik_service_requests_total",
+            "traefik_entrypoint_requests_total",
+        ),
     },
     "platform-container-restarts": {
         "kind": "restarts", "fields": ("k8s.namespace.name", "k8s.pod.name", "k8s.container.name"),
@@ -456,8 +458,36 @@ def _storage_pressure(selectors: tuple[str, ...], grouping: str, limits: tuple[i
     return f"max by ({grouping}) (({severity}) and ({valid})) and ({covered} == {reported})"
 
 
+def _ingress_query(metrics: tuple[str, ...], scope: str, grouping: str, *, guarded: bool) -> str:
+    nginx, service, entrypoint = metrics
+    any_status = '=~"[1-5][0-9]{2}"'
+    traefik = f'{scope},"service.name"="traefik","k8s_namespace_name"!="","code"{any_status}'
+
+    def result(selector: str, labels: str) -> str:
+        if guarded:
+            return _ingress_error_rate(selector, labels)
+        return f"max by ({labels}) (present_over_time({selector}[5m]))"
+
+    def named(selector: str, source: str, pattern: str, name: str) -> str:
+        scope_labels = ", ".join(json.dumps(label) for label in (*PLATFORM_SCOPE, "k8s_namespace_name", source))
+        renamed = f'label_replace({result(selector, scope_labels)}, "ingress", "{name}", "{source}", "{pattern}")'
+        renamed = f'label_replace({renamed}, "namespace", "$1", "k8s_namespace_name", "(.+)")'
+        return f"max by ({grouping}) ({renamed})"
+
+    return " or ".join((
+        result(
+            f'{{"{nginx}",{scope},"service.name"="ingress-nginx","namespace"!="","ingress"!="","status"{any_status}}}',
+            grouping,
+        ),
+        named(f'{{"{service}",{traefik},"service"!="","service"!~".+@internal"}}', "service", "([^@]+).*", "$1"),
+        # Traefik counts a backend without pods (503) and a failed auth check (500)
+        # only on the entry point, never on the service.
+        named(f'{{"{entrypoint}",{traefik},"entrypoint"=~"web|websecure"}}', "entrypoint", "(.+)", "entrypoint $1"),
+    ))
+
+
 def _ingress_error_rate(selector: str, grouping: str) -> str:
-    error_selector = selector.replace('"status"=~"[1-5][0-9]{2}"', '"status"=~"5[0-9]{2}"')
+    error_selector = selector.replace('=~"[1-5][0-9]{2}"', '=~"5[0-9]{2}"')
     total = f"sum by ({grouping}) (increase({selector}[5m]))"
     errors = f"sum by ({grouping}) (increase({error_selector}[5m]))"
     recent = f"present_over_time({selector}[90s])"
@@ -605,6 +635,8 @@ def _platform_query(
         expression = _datastore_reachability(selectors[0], collector, grouping, guarded=guarded, redis=kind == "redis")
     elif kind == "restarts":
         expression = _restart_increase(selectors[0], grouping, guarded=guarded)
+    elif kind == "ingress":
+        expression = _ingress_query(signal["metrics"], scope, grouping, guarded=guarded)
     elif kind == "keycloak-login":
         expression = _keycloak_login_spike(*selectors, grouping, guarded=guarded)
     elif kind == "crashloop":
@@ -615,8 +647,6 @@ def _platform_query(
     elif kind in {"pvc", "disk"}:
         limits = (75, 85, 95) if kind == "pvc" else (85,)
         expression = _storage_pressure(selectors, grouping, limits)
-    elif kind == "ingress":
-        expression = _ingress_error_rate(selectors[0], grouping)
     elif kind == "certificate":
         scrape = '{"up",' + scope + ',"service.name"="cert-manager","service.instance.id"!=""}'
         expression = _certificate_expiry(selectors[0], scrape, grouping)
