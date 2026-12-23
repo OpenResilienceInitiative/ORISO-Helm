@@ -18,6 +18,10 @@ E2E request without credentials receives 401. An authenticated request can
 receive the usual 404, 405 or 415 from the gateway. The gateway strips the
 Authorization header before forwarding to the collector.
 
+On both telemetry routes the gateway answers every 4xx and 5xx with a fixed
+JSON body, because collector errors can quote the request. It keeps the status
+code and passes on `Retry-After` only when it is a number of up to three digits.
+
 ## Rollout
 
 1. In the release values, set `signoz.orisoIngress.prepareRouteGateway=true`.
@@ -32,6 +36,7 @@ Authorization header before forwarding to the collector.
    Repeat the normal route and signal checks after this controller change.
 
 To return to the earlier Ingress configuration, first confirm that the serving
-controller accepts the legacy snippets. Set `useRouteGateway=false` while
-keeping `prepareRouteGateway=true`. Verify the routes and then remove the
-gateway by setting `prepareRouteGateway=false`.
+controller accepts the legacy snippets. The legacy routes bypass the gateway,
+so collector errors can quote the request to the caller again. Set
+`useRouteGateway=false` while keeping `prepareRouteGateway=true`. Verify the
+routes and then remove the gateway by setting `prepareRouteGateway=false`.

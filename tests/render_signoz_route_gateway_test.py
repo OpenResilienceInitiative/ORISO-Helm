@@ -54,6 +54,11 @@ def main():
     error_page = "error_page " + " ".join(str(code) for code in [*range(400, 499), *range(500, 600)])
     assert conf.count(error_page + " /_oriso_otlp_error;") == 2
     assert "return 200 '{\"message\":\"request rejected\"}';" in conf
+    assert "location = /_oriso_otlp_error {\n            internal;" in conf
+    # Only a short numeric Retry-After may pass, never other collector text.
+    assert ('map $upstream_http_retry_after $otlp_retry_after {\n        default "";\n'
+            '        "~^[0-9]{1,3}$" $upstream_http_retry_after;\n    }') in conf
+    assert "add_header Retry-After $otlp_retry_after always;" in conf
     pod = switched[("Deployment", GATEWAY)]["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["containers"][0]["securityContext"]["readOnlyRootFilesystem"] is True
