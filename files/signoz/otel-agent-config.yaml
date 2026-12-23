@@ -150,6 +150,11 @@ processors:
     - set(log.cache["lvl"], "ERROR") where log.cache["lvl"] == nil and log.cache["status"] == "5"
     - set(log.cache["lvl"], "WARN") where log.cache["lvl"] == nil and log.cache["status"] == "4"
     - set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and IsString(log.cache["status"])
+    # ClamAV (media-scanner): tagged lines carry ERROR:/WARNING:, the rest are status lines
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> (?P<lvl>ERROR|WARNING):"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> (ERROR|WARNING):")'
+    - 'set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> ")'
+    # ZooKeeper snapshot purge task prints untagged progress lines
+    - 'set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^Removing file: ")'
     - 'set(log.severity_text, "FATAL") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:f|fatal|crit|critical|panic|dpanic|pnc|ftl|emerg|alert)$")'
     - 'set(log.severity_text, "ERROR") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:e|err|error)$")'
     - 'set(log.severity_text, "WARN") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:w|warn|warning|wrn|#)$")'
