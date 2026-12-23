@@ -6,6 +6,9 @@ from render_signoz_dev_observability_test import by_key, render
 GATEWAY = "caritas-signoz-route-gateway"
 PREPARE = "signoz.orisoIngress.prepareRouteGateway=true"
 USE = "signoz.orisoIngress.useRouteGateway=true"
+# values-dev.yaml turns both on; the earlier stages are set explicitly.
+UNPREPARED = "signoz.orisoIngress.prepareRouteGateway=false"
+UNUSED = "signoz.orisoIngress.useRouteGateway=false"
 PREFIX = "nginx.ingress.kubernetes.io/"
 ROUTES = ("caritas-signoz-rum-ingress", "caritas-signoz-e2e-ingress")
 
@@ -20,7 +23,7 @@ def path(ingress):
 
 
 def main():
-    old, prepared, switched = dev(), dev(PREPARE), dev(PREPARE, USE)
+    old, prepared, switched = dev(UNPREPARED, UNUSED), dev(PREPARE, UNUSED), dev()
     ui = ("Ingress", "caritas-signoz-ingress")
     redirect = ("Ingress", "caritas-signoz-slash-redirect")
     gateway_keys = {(kind, GATEWAY) for kind in ("Deployment", "ConfigMap", "Service", "PodDisruptionBudget")}
@@ -80,7 +83,7 @@ def main():
                   "signoz.otelCollector.ports.otlp-e2e.enabled=false")
     assert "_oriso_otlp_error" not in ui_only[("ConfigMap", GATEWAY)]["data"]["nginx.conf"]
     try:
-        dev(USE)
+        dev(UNPREPARED, USE)
     except AssertionError as error:
         assert "useRouteGateway=true requires" in str(error), error
     else:

@@ -23,6 +23,12 @@ CHART_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JAVA_SERVICES = ("userservice", "agencyservice", "tenantservice", "consultingtypeservice")
 DEV_ALIAS = ("Ingress", "signoz-oriso-org-redirect")
 SIGNAL_BACKUP_OVERLAY = "values-dev-clickhouse-signal-backup.yaml"
+# Dev uses the route gateway (render_signoz_route_gateway_test covers it). The
+# snippet routes stay the chart default and are pinned here.
+SNIPPET_ROUTES = (
+    "--set", "signoz.orisoIngress.prepareRouteGateway=false",
+    "--set", "signoz.orisoIngress.useRouteGateway=false",
+)
 
 
 def render(
@@ -193,7 +199,7 @@ def assert_dev(docs: dict[tuple[str, str], dict[str, Any]]) -> None:
 
 def assert_e2e_trace_ingest() -> None:
     """Authenticated span ingest for the Dev nightly E2E run (ORISO-E2E#97)."""
-    docs = by_key(render("values-dev.yaml"))
+    docs = by_key(render("values-dev.yaml", helm_args=SNIPPET_ROUTES))
     ingress = docs[("Ingress", "caritas-signoz-e2e-ingress")]
     rules = ingress["spec"]["rules"]
     assert len(rules) == 1 and len(rules[0]["http"]["paths"]) == 1, rules
@@ -813,7 +819,7 @@ def assert_rum_port_and_source_class() -> None:
     # The RUM ingress needs the collector's RUM port and targets the port the Service really exposes.
     error = render_dev_fails({"signoz": {"otelCollector": {"ports": {"otlp-rum": {"enabled": False}}}}})
     assert "requires signoz.otelCollector.ports.otlp-rum.enabled=true" in error, error
-    docs = render_dev_with({"signoz": {"otelCollector": {"ports": {"otlp-rum": {"servicePort": 4400}}}}})
+    docs = render_dev_with({"signoz": {"otelCollector": {"ports": {"otlp-rum": {"servicePort": 4400}}}}}, *SNIPPET_ROUTES)
     ingress = next(doc for kind, doc in docs.items() if kind[0] == "Ingress" and "rum" in kind[1])
     backend = ingress["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]
     ports = docs[("Service", backend["name"])]["spec"]["ports"]
@@ -871,7 +877,11 @@ def assert_backends_follow_signoz_names() -> None:
             for kind, doc in docs.items() if kind[0] == "Ingress" and kind[1] in (f"{ui}-ingress", f"{ui}-rum-ingress")
             for rule in doc["spec"]["rules"] for path in rule["http"]["paths"]
         }
-        assert {ui, collector} <= backends, (overlay, backends)
+        gateway = f"{ui}-route-gateway"
+        assert {ui, gateway} <= backends, (overlay, backends)
+        assert gateway in services, (overlay, gateway)
+        conf = docs[("ConfigMap", gateway)]["data"]["nginx.conf"]
+        assert f"proxy_pass http://{collector}:4319/v1/metrics;" in conf, (overlay, conf)
         endpoints = {
             value["value"].split("//")[-1].split(":")[0].split(".")[0]
             for kind, doc in docs.items() if kind[0] in ("Deployment", "StatefulSet")
@@ -981,7 +991,7 @@ def assert_signal_backup_off(dev: dict[tuple[str, str], dict[str, Any]]) -> None
 
 
 def main() -> None:
-    dev = by_key(render("values-dev.yaml"))
+    dev = by_key(render("values-dev.yaml", helm_args=SNIPPET_ROUTES))
     assert_signal_backup_off(dev)
     assert_signal_backup_off(by_key(render("values-dev.yaml", helm_args=("--is-upgrade",))))
     assert_signal_backup(by_key(render("values-dev.yaml", SIGNAL_BACKUP_OVERLAY)))
