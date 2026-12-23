@@ -49,6 +49,11 @@ def main():
     assert "proxy_pass http://caritas-signoz-otel-collector:4319/v1/metrics;" in conf
     assert "proxy_pass http://caritas-signoz-otel-collector:4321/v1/traces;" in conf
     assert 'if ($request_uri != "/signoz-e2e/v1/traces") { return 404; }' in conf
+    # Collector errors can quote the request; both intake routes answer with a fixed body (#786).
+    assert "proxy_intercept_errors on;" in conf
+    error_page = "error_page " + " ".join(str(code) for code in [*range(400, 499), *range(500, 600)])
+    assert conf.count(error_page + " /_oriso_otlp_error;") == 2
+    assert "return 200 '{\"message\":\"request rejected\"}';" in conf
     pod = switched[("Deployment", GATEWAY)]["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["containers"][0]["securityContext"]["readOnlyRootFilesystem"] is True
@@ -64,6 +69,11 @@ def main():
     isolated = rum_only[("ConfigMap", GATEWAY)]["data"]["nginx.conf"]
     assert "http://caritas-signoz-otel-collector:4400/v1/metrics" in isolated
     assert "/v1/traces" not in isolated and "/signoz/" not in isolated
+    assert isolated.count(" /_oriso_otlp_error;") == 1
+    ui_only = dev(PREPARE, "global.observability.webVitals.enabled=false",
+                  "global.observability.e2eTraceIngest.enabled=false",
+                  "signoz.otelCollector.ports.otlp-e2e.enabled=false")
+    assert "_oriso_otlp_error" not in ui_only[("ConfigMap", GATEWAY)]["data"]["nginx.conf"]
     try:
         dev(USE)
     except AssertionError as error:
