@@ -520,7 +520,7 @@ complete alert acceptance.
 
 To stop the observer, turn off `deploymentIdentity.enabled` while leaving
 the managed observability hook enabled for the upgrade. The hook disables
-the previously owned rule and preserves the six baseline rules. If the entire
+the previously owned rule and preserves the seven baseline rules. If the entire
 hook is disabled in the same upgrade, disable the rule in SigNoz during the
 approved rollback.
 
@@ -637,7 +637,7 @@ Deployments to tags, and the observer then reports four real mismatches.
    Job log and fix the cause. Do not run the alert test.
 
 5. ROLLOUT. Confirm the rule (read-only, Editor API key as above). Expect the
-   six baseline rules plus `deployment-identity-mismatch`.
+   seven baseline rules plus `deployment-identity-mismatch`.
 
    ```bash
    python3 files/signoz/signoz_observability.py --mode check --deployment-identity \
@@ -682,7 +682,7 @@ Deployments to tags, and the observer then reports four real mismatches.
 
 Rollback. Upgrade again with `deploymentIdentity.enabled: false`. The CronJob,
 Role and ConfigMap are removed, and the hook disables its owned rule while the
-six baseline rules stay. Keep the four image keys in a values file that stays,
+seven baseline rules stay. Keep the four image keys in a values file that stays,
 or the same upgrade unpins the images back to the base values. Emergency stop
 without Helm: `kubectl -n caritas patch cronjob <release>-signoz-deployment-identity -p '{"spec":{"suspend":true}}'`
 and disable the rule in the SigNoz UI. The next upgrade restores both.
@@ -698,7 +698,7 @@ environment.
 ## Rollback
 
 Re-deploy the last reviewed chart revision. If alert noise itself is the
-incident, disable the six `ORISO <environment> | ...` rules in SigNoz; leave
+incident, disable the seven `ORISO <environment> | ...` rules in SigNoz; leave
 the channel alone. Setting `signoz.orisoObservability.enabled=false` stops
 future hook runs but intentionally does not delete server-side dashboards,
 rules, or routes.

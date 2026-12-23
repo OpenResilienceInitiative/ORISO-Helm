@@ -644,7 +644,7 @@ SigNoz v0.135.1 uses a one-minute polling interval. [Pinned sync configuration](
 
 Set `signoz.orisoObservability.agentForwarding=true` in the approved Dev
 override and run the managed provisioning Job. The provisioner verifies the
-Slack and webhook channel types before writing rules. The six core catalog
+Slack and webhook channel types before writing rules. The seven core catalog
 rules use both channels and include the fixed rule slug and unitless value.
 The forwarder configuration maps the slugs to these services.
 
@@ -656,6 +656,10 @@ The forwarder configuration maps the slugs to these services.
 | `unencrypted-room` | `userservice` |
 | `clickhouse-capacity` | `clickhouse` |
 | `collector-staleness` | `collector` |
+| `error-log-burst` | none: it covers every pod |
+
+Before turning `agentForwarding` on, add `error-log-burst` to the forwarder
+configuration. The rule counts all pods and names no single service.
 
 Read back the rules with the existing Dev key and
 `--mode check --skip-telemetry --agent-forwarding`. For the approved live

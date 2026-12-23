@@ -2078,7 +2078,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--agent-forwarding",
         action="store_true",
         default=os.environ.get("ORISO_AGENT_FORWARDING", "false").lower() == "true",
-        help="Add the existing agent webhook to the six core catalog alerts on Dev",
+        help="Add the existing agent webhook to the seven core catalog alerts on Dev",
     )
     parser.add_argument(
         "--conformance",
