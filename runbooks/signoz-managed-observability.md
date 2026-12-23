@@ -17,10 +17,12 @@ creates or updates:
   dependency calls, retries, and replica-safety constraints;
 - display title `ORISO Kubernetes and SigNoz Health [<environment>]`, identity
   `oriso-platform-health-<environment>`: collector freshness, pod/node health,
-  and ClickHouse PVC capacity;
-- six active alert rules named `ORISO <environment> | ...` for incomplete
+  ClickHouse PVC capacity, and pod log lines per namespace, service and level
+  (`oriso.log.records`, counted by the node agent; log text is never stored);
+- seven active alert rules named `ORISO <environment> | ...` for incomplete
   compensation, Redis failure, notification failure, unencrypted rooms, low
-  ClickHouse capacity, and stale collector telemetry. SigNoz generates one
+  ClickHouse capacity, stale collector telemetry, and bursts of ERROR or FATAL
+  pod log lines (`error-log-burst`: more than 12 in one minute across all pods). SigNoz generates one
   route policy per rule when the rule is saved.
 
 ### Optional: E2E test dashboards (off by default)
@@ -116,7 +118,7 @@ own switch:
 |---|---|---|
 | `signoz.orisoObservability.enabled` | `false` | Render the ConfigMap and the hook Job. |
 | `signoz.orisoObservability.conformanceCheck` | `false` | Require fresh grouped data on the three core dashboards. Validate the optional E2E query responses. Execute the alert queries and verify collector freshness and separation. |
-| `signoz.orisoObservability.agentForwarding` | `false` | Add the existing private webhook alongside Slack on the six core alerts on Dev. Follow the [Dev forwarding runbook](signoz-dev.md#forward-dev-alerts-to-buzz-and-openclaw). |
+| `signoz.orisoObservability.agentForwarding` | `false` | Add the existing private webhook alongside Slack on the seven core alerts on Dev. Follow the [Dev forwarding runbook](signoz-dev.md#forward-dev-alerts-to-buzz-and-openclaw). |
 | `signoz.orisoObservability.channelName` | `oriso-alerts-slack` | Existing channel the rules route to. |
 | `signoz.orisoObservability.apiKeySecret.name` / `.key` | `""` / `apiKey` | Existing Secret with the SigNoz API key; the name is required when on. |
 
@@ -430,7 +432,8 @@ python3 files/signoz/signoz_observability.py --mode test-rule --rule unencrypted
 
 # Slack route of every core rule, including those that are quiet while Dev is healthy.
 for rule in provisioning-compensation-failure availability-store-failure \
-  notification-failure unencrypted-room clickhouse-capacity collector-staleness; do
+  notification-failure unencrypted-room clickhouse-capacity collector-staleness \
+  error-log-burst; do
   python3 files/signoz/signoz_observability.py --mode test-rule --rule "$rule" --route-only \
     --api-url "$signoz_target" --environment dev --cluster-name oriso-dev
 done
@@ -451,7 +454,7 @@ work.
 
 Rule slugs for `--mode test-rule`: `provisioning-compensation-failure`,
 `availability-store-failure`, `notification-failure`, `unencrypted-room`,
-`clickhouse-capacity`, `collector-staleness`, and, with `--deployment-identity`,
+`clickhouse-capacity`, `collector-staleness`, `error-log-burst`, and, with `--deployment-identity`,
 `deployment-identity-mismatch` (see [Java deployment identity alert](#java-deployment-identity-alert)).
 
 ### What the test notification does and does not prove

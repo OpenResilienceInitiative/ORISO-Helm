@@ -195,7 +195,7 @@ Several signals below do not exist until these sources are switched on (section 
 |---|---|---|
 | Kubernetes cluster state | `signozCollector.enabled=true` (cluster collector: `k8s_cluster`, `k8s_events`) | pod phase, restarts, deployment availability, `Pending` pods, events |
 | Nodes and volumes | same, node agent (`kubeletstats`, `hostmetrics`) | CPU, memory, disk per node, PVC usage. PVC metrics need the agent to read `persistentvolumes`; without it they are silently dropped (ORISO-Helm#412) |
-| Container logs | same, node agent (`filelog`, release namespace only) | level, logger, service and trace ids per log line; the body is suppressed by the privacy policy |
+| Container logs | same, node agent (`filelog`, release namespace only) | level, logger, service and trace ids per log line; the level is also read from common plain-text formats; `oriso.log.records` counts lines per level; the body is suppressed by the privacy policy |
 | ingress-nginx | `global.observability.appMetrics=true`: `--enable-metrics`, port `10254`, scraped by the cluster collector (`service.name=ingress-nginx`) | request rate, status codes, latency per ingress (labels carry the ingress path pattern, never client IPs) |
 | Keycloak | same switch: `KC_METRICS_ENABLED` + `KC_EVENT_METRICS_USER_ENABLED`, management port `9000`, path `/auth/metrics` (`service.name=keycloak`) | logins and errors per realm/client (never per user), HTTP, JVM, DB pool |
 | Synapse | same switch: `enable_metrics: true` plus a `metrics` listener on `9000`, path `/_synapse/metrics` (`service.name=synapse`) | request latency, event persistence, caches |

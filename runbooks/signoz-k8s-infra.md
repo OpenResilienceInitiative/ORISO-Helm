@@ -65,8 +65,10 @@ its three read-only directories.
 
 Only logs from the release namespace are tailed. SigNoz and `kube-system` logs
 are excluded. The collector parses the known nested ORISO JSON layout, retains
-trace/span correlation, level, logger, and service name, then unconditionally
-replaces the body with:
+trace/span correlation, level, logger, and service name, reads only the level
+from the plain-text formats of the release's services (Python logging, log4j,
+PostgreSQL, zap, klog, Redis, bracketed levels, the nginx status class), then
+unconditionally replaces the body with:
 
 ```text
 [ORISO log body suppressed by privacy policy]

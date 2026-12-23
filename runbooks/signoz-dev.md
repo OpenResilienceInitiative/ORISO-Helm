@@ -667,7 +667,7 @@ value. The forwarder handles measured firing values. It leaves No Data and
 resolved delivery to the configured SigNoz channels.
 
 To restore Slack-only routing, set `agentForwarding=false` and run the
-managed Job again. Read back the same six rule IDs with Slack routes and
+managed Job again. Read back the same seven rule IDs with Slack routes and
 the forwarding fields removed before retiring the private webhook and
 credential mount.
 
