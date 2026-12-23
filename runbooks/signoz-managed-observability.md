@@ -159,6 +159,7 @@ population with the cluster inventory during the installed acceptance check.
 | Data store reachability | No successful observation of MariaDB, MongoDB, RabbitMQ or Redis for five minutes, with continuous collector coverage. Each service has its own rule. | Critical |
 | Keycloak login failures | More than five times the usual failed-login count over ten minutes. The reference is the previous hour, excluding the evaluated ten minutes. | Warning |
 | TLS certificate expiry | Less than 21 days until expiry, including certificates whose expiry has already passed, grouped by Certificate namespace and name. | Warning |
+| Job failed | A Job or CronJob run has failed pods, no success and no active pod for two minutes. Reported for one hour after each failure. | Warning |
 | PVC capacity | Strictly above 75%, 85%, or 95% on its fullest reporting mount. Only the highest applicable tier matches. | Info / Warning / Critical |
 | Node filesystem capacity | Strictly above 85% using the kubelet's node filesystem measurements. | Warning |
 
@@ -173,6 +174,13 @@ Pod UID and container name through changes of
 runtime container ID. It evaluates containers sampled at both ends of the
 15-minute window. Missing intervals, duplicate streams and observed resets of
 the Kubernetes restart count leave the result unknown.
+
+The Job rule covers every namespace the collector reports. Runs of one CronJob
+share its name in the alert. A Job that succeeds on a retry does not alert unless
+a retry pause lasts longer than two minutes. Failed Jobs that Kubernetes keeps for
+weeks stay quiet after the first hour. When the collector was down for more than
+two hours, they can alert once more. A Job that disappears before the collector's
+next 30-second sample is not seen.
 
 The ingress rule checks the controller's request counter per series before
 combining statuses and controller replicas. A sampled route with no 5xx

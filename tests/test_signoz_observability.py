@@ -172,6 +172,24 @@ class AssetContractTest(unittest.TestCase):
                 for check in status_checks:
                     self.assertIn(f"{check} unless on ({pod})", query)
 
+    def test_job_failure_ignores_retries_and_old_failed_jobs(self) -> None:
+        slug = "platform-job-failed"
+        _, alerts = MODULE.load_assets(ASSETS, platform_alerts=True)
+        rule = next(alert for alert in alerts if alert["_orisoSlug"] == slug)
+        self.assertEqual(rule["labels"]["severity"], "warning")
+        self.assertEqual(
+            rule["notificationSettings"]["groupBy"], ["environment", "k8s.namespace.name", "k8s.job.name"]
+        )
+        query = MODULE._platform_query(slug, "dev", "oriso-dev", guarded=True)["query"]
+        for metric in ("failed_pods", "active_pods", "successful_pods", "desired_successful_pods"):
+            for window in ("[1h] offset 0s", "[1h] offset 1m", "[1h] offset 2m", "[2h] offset 1h"):
+                self.assertIn(
+                    f'last_over_time({{"k8s.job.{metric}","deployment.environment"="dev",'
+                    f'"k8s.cluster.name"="oriso-dev"}}{window})', query,
+                )
+        self.assertIn(" unless ", query)
+        self.assertIn('"k8s.job.name", "$1", "k8s.job.name", "(.+)-[0-9]{8,}")', query)
+
     def test_certificate_expiry_uses_the_certificate_namespace_and_clock(self) -> None:
         slug = "platform-certificate-expiring"
         _, alerts = MODULE.load_assets(ASSETS, platform_alerts=True)

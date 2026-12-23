@@ -80,8 +80,8 @@ tokens, and every unlisted log attribute are not exported.
 
 nginx `[error]` lines about a missing or forbidden file count as WARN, because any
 visitor can cause them. Lines without a known format, such as a bare `curl: (9) ...`
-from a job, have the level `UNSET` in `oriso.log.records`. No alert covers failed
-Jobs; check those with `kubectl get jobs`.
+from a job, have the level `UNSET` in `oriso.log.records`. The optional platform
+rule `platform-job-failed` reports the failed Job itself.
 
 When this level reading and the `error-log-burst` rule are first rolled out, restart
 Matrix Postgres with the corrected probes first, then the node agent, then run the

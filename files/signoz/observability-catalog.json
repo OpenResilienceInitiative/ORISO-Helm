@@ -124,6 +124,17 @@
       "severity": "critical"
     },
     {
+      "slug": "platform-job-failed",
+      "title": "Kubernetes Job failed",
+      "description": "A Job or CronJob run ended without success. The alert stays for one hour after each failure. Read the Job log with kubectl. See Operations monitoring, section 3.3.",
+      "metric": "k8s.job.failed_pods",
+      "timeAggregation": "latest",
+      "spaceAggregation": "max",
+      "op": "above",
+      "target": 0,
+      "severity": "warning"
+    },
+    {
       "slug": "platform-pvc-capacity",
       "title": "Kubernetes persistent volume is running low on space",
       "description": "A claim exceeded 75, 85 or 95 percent usage. The information, warning and critical tiers are exclusive. Check volume consumption and expansion options. See Operations monitoring, section 3.7.",

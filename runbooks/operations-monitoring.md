@@ -229,7 +229,7 @@ exact names in SigNoz after instrumenting**, and adjust the alert queries.
 | OOM kill | container termination reason `OOMKilled` | any | P2 | Raise the memory limit or look for a leak (JVM heap) |
 | Pod stuck in Pending | `k8s.pod.phase = Pending` | > 10 min | P2 | Usually no room left on the nodes; see node resources |
 | Image pull failure | pod event `ErrImagePull` / `ImagePullBackOff` | any | P1 during a deploy | Tag missing on GHCR, or the package is private (happened with ip-anonymizer) |
-| Helm hook job failed | `Job` with `status.failed > 0` in the release namespace | any | P2 | A failed post-upgrade hook marks the Helm release `failed` while the pods keep running the new version. Read the job log; successful hooks delete themselves, so follow them during the upgrade |
+| Job, CronJob or Helm hook job failed | `k8s.job.failed_pods` without success or active pod (rule `platform-job-failed`) | 2 min | P2 | A failed post-upgrade hook marks the Helm release `failed` while the pods keep running the new version. Read the job log; successful hooks delete themselves, so follow them during the upgrade |
 
 ### 3.4 Backend services (userservice, tenantservice, agencyservice, consultingtypeservice)
 
