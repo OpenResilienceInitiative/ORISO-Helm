@@ -145,11 +145,16 @@ processors:
     - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d{4}-\\d\\d-\\d\\dT\\S+\\t(?P<lvl>DEBUG|INFO|WARN|ERROR|DPANIC|PANIC|FATAL)\\t"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d{4}-\\d\\d-\\d\\dT\\S+\\t(DEBUG|INFO|WARN|ERROR|DPANIC|PANIC|FATAL)\\t")'
     - 'merge_maps(log.cache, ExtractPatterns(log.body, "^(?P<lvl>[IWEF])\\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+\\s+\\d+ \\S+:\\d+\\] "), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^([IWEF])\\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+\\s+\\d+ \\S+:\\d+\\] ")'
     - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d+:[XCSM] \\d\\d \\w{3} \\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+ (?P<lvl>[.*#-]) "), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d+:[XCSM] \\d\\d \\w{3} \\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+ ([.*#-]) ")'
+    # nginx logs a missing or forbidden file as [error]. Any visitor can cause these,
+    # so they count as WARN like their 4xx access line, not towards error-log-burst.
+    - 'set(log.cache["lvl"], "WARN") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d \\[error\\] \\d+#\\d+: \\*\\d+ (open\\(\\) \"[^\"]*\" failed \\(2: |directory index of \"[^\"]*\" is forbidden|access forbidden by rule)")'
     - 'merge_maps(log.cache, ExtractPatterns(log.body, "^.{0,48}?\\[(?P<lvl>(?i:debug|info|note|notice|warn|warning|error|crit|critical|alert|emerg|fatal))\\]"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^.{0,48}?\\[((?i:debug|info|note|notice|warn|warning|error|crit|critical|alert|emerg|fatal))\\]")'
     - 'merge_maps(log.cache, ExtractPatterns(log.body, "\\[\\d\\d/\\w{3}/\\d{4}:[^\\]]+\\] \"[^\"]*\" (?P<status>[1-5])\\d\\d "), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "\\[\\d\\d/\\w{3}/\\d{4}:[^\\]]+\\] \"[^\"]*\" ([1-5])\\d\\d ")'
     - set(log.cache["lvl"], "ERROR") where log.cache["lvl"] == nil and log.cache["status"] == "5"
     - set(log.cache["lvl"], "WARN") where log.cache["lvl"] == nil and log.cache["status"] == "4"
     - set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and IsString(log.cache["status"])
+    # Chart scripts and jobs print "ERROR: ..." without a timestamp
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^(?P<lvl>(?i:error|warning)):\\s"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^((?i:error|warning)):\\s")'
     # ClamAV (media-scanner): tagged lines carry ERROR:/WARNING:, the rest are status lines
     - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> (?P<lvl>ERROR|WARNING):"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> (ERROR|WARNING):")'
     - 'set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> ")'
