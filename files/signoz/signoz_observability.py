@@ -159,6 +159,7 @@ REQUIRED_ALERT_SLUGS = {
     "unencrypted-room",
     "clickhouse-capacity",
     "collector-staleness",
+    "error-log-burst",
 }
 AGENT_CHANNEL = "oriso-alerts-agents"
 FORWARD_RULE = "oriso_forward_rule"
@@ -174,6 +175,7 @@ ALLOWED_GROUPS = {
     "k8s.namespace.name",
     "k8s.node.name",
     "k8s.pod.name",
+    "log.level",
     "operation",
     "outcome",
     "resource",

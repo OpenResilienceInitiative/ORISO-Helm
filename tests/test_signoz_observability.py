@@ -192,7 +192,7 @@ class AssetContractTest(unittest.TestCase):
                 "oriso-platform-health-pre-dev",
             },
         )
-        self.assertEqual(len(self.alerts), 6)
+        self.assertEqual(len(self.alerts), 7)
         encoded = json.dumps(
             {"dashboards": self.dashboards, "alerts": self.alerts},
             sort_keys=True,
@@ -562,7 +562,7 @@ class UpsertContractTest(unittest.TestCase):
             ]
         )
         self.assertEqual(created_paths.count("/api/v2/dashboards"), 3)
-        self.assertEqual(created_paths.count("/api/v2/rules"), 6)
+        self.assertEqual(created_paths.count("/api/v2/rules"), 7)
         rule_payloads = [
             payload
             for method, path, payload, _ in client.calls
