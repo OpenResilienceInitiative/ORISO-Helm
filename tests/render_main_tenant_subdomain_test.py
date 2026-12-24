@@ -33,7 +33,7 @@ def helm(*extra: str) -> subprocess.CompletedProcess:
         "-f", str(ROOT / "tests/fixtures/values-render-domain.yaml"),
         "-f", str(ROOT / "secrets.yaml.default"),
         "-f", str(ROOT / "tests/fixtures/render-required-secrets.yaml"),
-        "--set", "ingressRoutes.controller=traefik",
+        "--set", "traefik.enabled=true", "--set", "signoz.orisoIngress.prepareRouteGateway=true",
         *extra,
     ]
     return subprocess.run(command, capture_output=True, text=True)
