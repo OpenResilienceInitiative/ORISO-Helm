@@ -232,6 +232,9 @@ signoz:
     tolerations: *signozTaint
   orisoIngress:
     devAliasRedirect: true
+    # Snippet-free SigNoz routes through the gateway, as Dev runs them (#536, #786).
+    prepareRouteGateway: true
+    useRouteGateway: true
   # Replaces the hand-applied, keyed MCP server (#304); callers bring their own key.
   orisoMcpServer:
     enabled: true
