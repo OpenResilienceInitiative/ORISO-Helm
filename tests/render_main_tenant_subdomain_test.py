@@ -15,6 +15,7 @@ TEMPLATES = (
     "templates/nginx/tenantservice-public-root-noslash-ingress.yaml",
     "templates/traefik/middlewares.yaml",
     "templates/consultingtypeservice/consultingtypeservice-configmap-env.yaml",
+    "templates/tenantservice/tenant-bootstrap-configmap.yaml",
 )
 
 
@@ -46,6 +47,13 @@ def rendered(*extra: str) -> tuple[set[str], str]:
         if name == "consultingtypeservice-configmap-env":
             setting = doc["data"]["SETTING_MAIN_TENANT_SUBDOMAIN_FOR_SINGLE_DOMAIN_MULTITENANCY"]
     assert targets and setting is not None, "templates under test did not render"
+    seed = next(
+        doc["data"]["tenant-bootstrap.sql"]
+        for doc in filter(None, yaml.safe_load_all(result.stdout))
+        if doc["metadata"]["name"] == "tenant-bootstrap-sql"
+    )
+    expected = next(iter(targets)).rsplit("/", 1)[1]
+    assert f"(1,'caritas-berlin','{expected}'," in seed, "seeded tenant and rewrite disagree"
     return targets, setting
 
 
@@ -59,12 +67,14 @@ def test_one_value_drives_rewrite_and_setting() -> None:
     targets, setting = rendered("--set-string", "global.mainTenantSubdomain=traeger-a")
     assert targets == {"/tenant/public/traeger-a"}
     assert setting == "traeger-a"
+    assert rendered("--set-string", "global.mainTenantSubdomain=123")[1] == "123"
 
 
 def test_invalid_subdomain_is_rejected() -> None:
     result = helm("--set-string", "global.mainTenantSubdomain=../admin")
     assert result.returncode != 0
     assert "global.mainTenantSubdomain" in result.stderr
+    assert "reserved" in helm("--set-string", "global.mainTenantSubdomain=platform").stderr
 
 
 if __name__ == "__main__":

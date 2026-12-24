@@ -975,5 +975,9 @@ subdomain (Helm#531). Unset keeps "online-beratung".
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $value) -}}
 {{- fail "global.mainTenantSubdomain must be a lowercase subdomain label (a-z, 0-9, -)" -}}
 {{- end -}}
+{{- /* TenantService reserves these: literal routes shadow them (SubdomainValidator). */ -}}
+{{- if has $value (list "platform" "ids" "single" "dpia") -}}
+{{- fail (printf "global.mainTenantSubdomain %q is reserved by TenantService" $value) -}}
+{{- end -}}
 {{- $value -}}
 {{- end -}}
