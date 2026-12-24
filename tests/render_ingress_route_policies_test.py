@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Preserve ingress routing and edge policies across the staged snippet migration."""
 
+import re
+
 from render_signoz_dev_observability_test import by_key, render
 
 PREFIX = "nginx.ingress.kubernetes.io/"
@@ -14,6 +16,7 @@ HEADER_ROUTES = {
     "main-ingress": "permissions-policy-call-host",
     "account-inactivity-api-ingress": "permissions-policy-call-host",
     "element-call-ingress": "permissions-policy-main-host",
+    "main-ingress-app": "frontend-response-headers",
 }
 LIMIT_ROUTES = (
     "keycloak-token-rate-limit-ingress",
@@ -21,6 +24,14 @@ LIMIT_ROUTES = (
     "userservice-public-entry-ingress",
 )
 CONTROLLER = ("ConfigMap", "ingress-nginx-controller")
+
+
+def snippet_headers(snippet):
+    """Response headers a legacy configuration-snippet sets."""
+    headers = dict(re.findall(r"add_header ([\w-]+) '([^']*)' always;", snippet))
+    headers.update(re.findall(r'more_set_headers "([\w-]+): ([^"]*)";', snippet))
+    assert headers and len(snippet.strip().splitlines()) == len(headers), snippet
+    return headers
 
 
 def check_routes(legacy, active):
@@ -34,7 +45,7 @@ def check_routes(legacy, active):
         config_map = active[("ConfigMap", headers_name)]
         expected = f'{config_map["metadata"]["namespace"]}/{headers_name}'
         assert new.pop(PREFIX + "custom-headers", None) == expected, f"{name}: missing standard response header reference"
-        assert config_map["data"] == {"Permissions-Policy": snippet.split("'", 2)[1]}
+        assert config_map["data"] == snippet_headers(snippet), name
         assert new == old and previous["spec"] == resulting["spec"], name
 
     for name in LIMIT_ROUTES:
@@ -50,7 +61,7 @@ def main():
     check_routes(legacy, active)
     settings = dict(active[CONTROLLER]["data"])
     assert settings.pop("limit-req-status-code") == "429"
-    assert settings.pop("global-allowed-response-headers") == "Permissions-Policy"
+    assert settings.pop("global-allowed-response-headers") == "Permissions-Policy,Referrer-Policy"
     assert settings == legacy[CONTROLLER]["data"]
     header_keys = {("ConfigMap", name) for name in HEADER_ROUTES.values()}
     assert set(legacy) | header_keys == set(active)
