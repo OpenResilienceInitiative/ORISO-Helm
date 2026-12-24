@@ -28,6 +28,11 @@ EVENTS_CONFIG = {'eventsEnabled': True, 'eventsExpiration': 2592000,
                  'adminEventsEnabled': True, 'adminEventsDetailsEnabled': False}
 # Admin events expire through a realm attribute, not events/config (seconds, same 30 days).
 ADMIN_EVENTS_EXPIRATION = '2592000'
+# TenantService#400: must match realm.json. The platform admin may set sign-out after up to
+# 600 minutes and "stay signed in" for up to 180 days; the realm has to allow both and no more.
+# The app signs in with a password grant, so "stay signed in" is an offline session.
+SESSION_LIMITS = {'ssoSessionMaxLifespan': 36000, 'offlineSessionIdleTimeout': 15552000,
+                  'offlineSessionMaxLifespanEnabled': True, 'offlineSessionMaxLifespan': 15552000}
 APP_CLIENT_ID = 'app'
 ADMIN_API_SCOPE = 'kc-admin-api'
 POST_LOGOUT_REDIRECT_URIS = 'post.logout.redirect.uris'
@@ -292,6 +297,16 @@ def retire_published_client(api):
     return 'PUBLISHED_CLIENT_DELETED'
 
 
+def reconcile_session_limits(api):
+    realm = api.realm()
+    changes = {key: value for key, value in SESSION_LIMITS.items() if realm.get(key) != value}
+    if changes:
+        # A realm PUT leaves the fields it does not name unchanged.
+        api.http.request('PUT', api.base.rstrip('/'), json.dumps(changes).encode(), api.headers,
+                         'ADMIN_UNAVAILABLE', admin_api=True)
+    print('REALM_SESSION_LIMITS_RECONCILED')
+
+
 def reconcile_events(api):
     current = api.request('GET', 'events/config')
     if not isinstance(current, dict):
@@ -404,6 +419,7 @@ def reconcile(config):
         reconcile_app_client_urls(api, browser_client, config['app_client_urls'])
         reconcile_smtp_sync(api, config, sync_client, management, admin_api_scope)
         print(retire_published_client(api))
+        reconcile_session_limits(api)
         reconcile_events(api)
     if config['retire']:
         api.retire(config['LEGACY_TECHNICAL_USERNAME'])
