@@ -965,3 +965,15 @@ AlertExceedsMax yes
 AlertEncrypted yes
 ConcurrentDatabaseReload no
 {{- end -}}
+
+{{/*
+Main Träger: requests without a Träger on the public tenant route are answered with this
+subdomain (Helm#531). Unset keeps "online-beratung".
+*/}}
+{{- define "oriso.mainTenantSubdomain" -}}
+{{- $value := dig "mainTenantSubdomain" "" .Values.global | default "online-beratung" | toString -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $value) -}}
+{{- fail "global.mainTenantSubdomain must be a lowercase subdomain label (a-z, 0-9, -)" -}}
+{{- end -}}
+{{- $value -}}
+{{- end -}}

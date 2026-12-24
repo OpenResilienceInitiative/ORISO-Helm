@@ -111,6 +111,10 @@ global:
 
   multitenancyEnabled: true
   multitenancyWithSingleDomainEnabled: "true"
+  # Subdomain of the main Träger (Helm#531). Empty keeps the previous behaviour:
+  # the public tenant route answers with "online-beratung" and ConsultingTypeService
+  # uses the Keycloak realm name.
+  mainTenantSubdomain: ""
 
   statisticsEnabled: "true"
   demographicsEnabled: "false"
