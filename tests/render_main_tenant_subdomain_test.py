@@ -19,6 +19,13 @@ TEMPLATES = (
 )
 
 
+ROUTES = (
+    "traefik-rewrite-tenant-public-root",
+    "tenantservice-public-root-ingress",
+    "tenantservice-public-root-noslash-ingress",
+)
+
+
 def helm(*extra: str) -> subprocess.CompletedProcess:
     command = [
         "helm", "template", "main-tenant-test", str(ROOT),
@@ -32,18 +39,16 @@ def helm(*extra: str) -> subprocess.CompletedProcess:
     return subprocess.run(command, capture_output=True, text=True)
 
 
-def rendered(*extra: str) -> tuple[set[str], str]:
+def rendered(*extra: str) -> tuple[dict[str, str], str]:
     result = helm(*extra)
     assert result.returncode == 0, result.stderr
-    targets, setting = set(), None
+    targets, setting = {}, None
     for doc in filter(None, yaml.safe_load_all(result.stdout)):
         name = doc["metadata"]["name"]
-        if name == "traefik-rewrite-tenant-public-root":
-            targets.add(doc["spec"]["replacePathRegex"]["replacement"])
-        if name.startswith("tenantservice-public-root"):
-            rewrite = doc["metadata"].get("annotations", {}).get("nginx.ingress.kubernetes.io/rewrite-target")
-            if rewrite:
-                targets.add(rewrite)
+        if name in ROUTES and doc["kind"] == "Middleware":
+            targets[name] = doc["spec"]["replacePathRegex"]["replacement"]
+        if name in ROUTES and doc["kind"] == "Ingress":
+            targets[name] = doc["metadata"]["annotations"]["nginx.ingress.kubernetes.io/rewrite-target"]
         if name == "consultingtypeservice-configmap-env":
             setting = doc["data"]["SETTING_MAIN_TENANT_SUBDOMAIN_FOR_SINGLE_DOMAIN_MULTITENANCY"]
     assert targets and setting is not None, "templates under test did not render"
@@ -52,20 +57,20 @@ def rendered(*extra: str) -> tuple[set[str], str]:
         for doc in filter(None, yaml.safe_load_all(result.stdout))
         if doc["metadata"]["name"] == "tenant-bootstrap-sql"
     )
-    expected = next(iter(targets)).rsplit("/", 1)[1]
+    expected = targets[ROUTES[0]].rsplit("/", 1)[1]
     assert f"(1,'caritas-berlin','{expected}'," in seed, "seeded tenant and rewrite disagree"
     return targets, setting
 
 
 def test_unset_keeps_previous_values() -> None:
     targets, setting = rendered("--set-string", "global.keycloak.realm=some-realm")
-    assert targets == {"/tenant/public/online-beratung"}
+    assert targets == dict.fromkeys(ROUTES, "/tenant/public/online-beratung")
     assert setting == "some-realm"
 
 
 def test_one_value_drives_rewrite_and_setting() -> None:
     targets, setting = rendered("--set-string", "global.mainTenantSubdomain=traeger-a")
-    assert targets == {"/tenant/public/traeger-a"}
+    assert targets == dict.fromkeys(ROUTES, "/tenant/public/traeger-a")
     assert setting == "traeger-a"
     assert rendered("--set-string", "global.mainTenantSubdomain=123")[1] == "123"
 
