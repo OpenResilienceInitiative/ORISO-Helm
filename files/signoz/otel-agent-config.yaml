@@ -1,4 +1,14 @@
 
+connectors:
+  # Log lines per resource and level as a metric: the catalog's dashboards and
+  # alerts are metric based, and the count never reads the suppressed text.
+  count/oriso_logs:
+    logs:
+      oriso.log.records:
+        description: Pod log lines by level. Log text is never counted or stored.
+        attributes:
+        - key: log.level
+          default_value: UNSET
 exporters:
   otlphttp:
     endpoint: ${env:OTEL_EXPORTER_OTLP_ENDPOINT}
@@ -125,6 +135,42 @@ processors:
     - set(resource.attributes["service.name"], resource.attributes["k8s.pod.name"])
       where resource.attributes["service.name"] == nil and resource.attributes["k8s.pod.name"]
       != nil
+    # Level only, for plain-text formats, read before the body is suppressed
+    # below. Nothing else from the text is kept; JSON logs were handled above.
+    - set(log.cache["lvl"], log.cache["s"]) where IsString(log.cache["s"])
+    - set(log.cache["lvl"], log.cache["level"]) where log.cache["lvl"] == nil and IsString(log.cache["level"])
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d,\\d+ - \\S+ - \\d+ - (?P<lvl>DEBUG|INFO|WARNING|ERROR|CRITICAL) - "), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d,\\d+ - \\S+ - \\d+ - (DEBUG|INFO|WARNING|ERROR|CRITICAL) - ")'
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d,\\d+ (?:\\[[^\\]]*\\] - )?(?P<lvl>TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\\s+\\["), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d,\\d+ (?:\\[[^\\]]*\\] - )?(TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\\s+\\[")'
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d+ \\w+ \\[\\d+\\] (?P<lvl>DEBUG\\d|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC):\\s"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d+ \\w+ \\[\\d+\\] (DEBUG\\d|LOG|INFO|NOTICE|WARNING|ERROR|FATAL|PANIC):\\s")'
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d{4}-\\d\\d-\\d\\dT\\S+\\t(?P<lvl>DEBUG|INFO|WARN|ERROR|DPANIC|PANIC|FATAL)\\t"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d{4}-\\d\\d-\\d\\dT\\S+\\t(DEBUG|INFO|WARN|ERROR|DPANIC|PANIC|FATAL)\\t")'
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^(?P<lvl>[IWEF])\\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+\\s+\\d+ \\S+:\\d+\\] "), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^([IWEF])\\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+\\s+\\d+ \\S+:\\d+\\] ")'
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\d+:[XCSM] \\d\\d \\w{3} \\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+ (?P<lvl>[.*#-]) "), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d+:[XCSM] \\d\\d \\w{3} \\d{4} \\d\\d:\\d\\d:\\d\\d\\.\\d+ ([.*#-]) ")'
+    # nginx logs a missing or forbidden file as [error]. Any visitor can cause these,
+    # so they count as WARN like their 4xx access line, not towards error-log-burst.
+    - 'set(log.cache["lvl"], "WARN") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d \\[error\\] \\d+#\\d+: \\*\\d+ (open\\(\\) \"[^\"]*\" failed \\(2: |directory index of \"[^\"]*\" is forbidden|access forbidden by rule)")'
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^.{0,48}?\\[(?P<lvl>(?i:debug|info|note|notice|warn|warning|error|crit|critical|alert|emerg|fatal))\\]"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^.{0,48}?\\[((?i:debug|info|note|notice|warn|warning|error|crit|critical|alert|emerg|fatal))\\]")'
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "\\[\\d\\d/\\w{3}/\\d{4}:[^\\]]+\\] \"[^\"]*\" (?P<status>[1-5])\\d\\d "), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "\\[\\d\\d/\\w{3}/\\d{4}:[^\\]]+\\] \"[^\"]*\" ([1-5])\\d\\d ")'
+    - set(log.cache["lvl"], "ERROR") where log.cache["lvl"] == nil and log.cache["status"] == "5"
+    - set(log.cache["lvl"], "WARN") where log.cache["lvl"] == nil and log.cache["status"] == "4"
+    - set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and IsString(log.cache["status"])
+    # Chart scripts and jobs print "ERROR: ..." without a timestamp
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^(?P<lvl>(?i:error|warning)):\\s"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^((?i:error|warning)):\\s")'
+    # ClamAV (media-scanner): tagged lines carry ERROR:/WARNING:, the rest are status lines
+    - 'merge_maps(log.cache, ExtractPatterns(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> (?P<lvl>ERROR|WARNING):"), "insert") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> (ERROR|WARNING):")'
+    - 'set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^\\w{3} \\w{3} [ \\d]\\d \\d\\d:\\d\\d:\\d\\d \\d{4} -> ")'
+    # ZooKeeper snapshot purge task prints untagged progress lines
+    - 'set(log.cache["lvl"], "INFO") where log.cache["lvl"] == nil and log.severity_text == "" and IsMatch(log.body, "^Removing file: ")'
+    - 'set(log.severity_text, "FATAL") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:f|fatal|crit|critical|panic|dpanic|pnc|ftl|emerg|alert)$")'
+    - 'set(log.severity_text, "ERROR") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:e|err|error)$")'
+    - 'set(log.severity_text, "WARN") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:w|warn|warning|wrn|#)$")'
+    - 'set(log.severity_text, "INFO") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:i|info|inf|information|note|notice|log|\\*)$")'
+    - 'set(log.severity_text, "DEBUG") where log.severity_text == "" and IsMatch(log.cache["lvl"], "^(?i:d\\d?|debug\\d?|dbg|trace|trc|verbose|\\.|-)$")'
+    - set(log.severity_number, SEVERITY_NUMBER_FATAL) where log.severity_text == "FATAL"
+    - set(log.severity_number, SEVERITY_NUMBER_ERROR) where log.severity_text == "ERROR"
+    - set(log.severity_number, SEVERITY_NUMBER_WARN) where log.severity_text == "WARN"
+    - set(log.severity_number, SEVERITY_NUMBER_INFO) where log.severity_text == "INFO"
+    - set(log.severity_number, SEVERITY_NUMBER_DEBUG) where log.severity_text == "DEBUG"
+    - set(log.attributes["log.level"], log.severity_text) where log.attributes["log.level"] == nil and log.severity_text != ""
     - set(log.body, "[ORISO log body suppressed by privacy policy]")
     - keep_keys(log.attributes, ["trace.id", "span.id", "log.level", "log.logger",
       "service.name"])
@@ -246,6 +292,7 @@ service:
     logs:
       exporters:
       - otlphttp
+      - count/oriso_logs
       processors:
       - resource/deployenv
       - resourcedetection
@@ -265,6 +312,13 @@ service:
       receivers:
       - hostmetrics
       - kubeletstats
+    metrics/oriso_logs:
+      exporters:
+      - otlphttp
+      processors:
+      - batch
+      receivers:
+      - count/oriso_logs
   telemetry:
     logs:
       encoding: json

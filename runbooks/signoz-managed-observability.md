@@ -17,10 +17,12 @@ creates or updates:
   dependency calls, retries, and replica-safety constraints;
 - display title `ORISO Kubernetes and SigNoz Health [<environment>]`, identity
   `oriso-platform-health-<environment>`: collector freshness, pod/node health,
-  and ClickHouse PVC capacity;
-- six active alert rules named `ORISO <environment> | ...` for incomplete
+  ClickHouse PVC capacity, and pod log lines per namespace, service and level
+  (`oriso.log.records`, counted by the node agent; log text is never stored);
+- seven active alert rules named `ORISO <environment> | ...` for incomplete
   compensation, Redis failure, notification failure, unencrypted rooms, low
-  ClickHouse capacity, and stale collector telemetry. SigNoz generates one
+  ClickHouse capacity, stale collector telemetry, and bursts of ERROR or FATAL
+  pod log lines (`error-log-burst`: more than 12 in one minute across all pods). SigNoz generates one
   route policy per rule when the rule is saved.
 
 ### Optional: E2E test dashboards (off by default)
@@ -116,7 +118,7 @@ own switch:
 |---|---|---|
 | `signoz.orisoObservability.enabled` | `false` | Render the ConfigMap and the hook Job. |
 | `signoz.orisoObservability.conformanceCheck` | `false` | Require fresh grouped data on the three core dashboards. Validate the optional E2E query responses. Execute the alert queries and verify collector freshness and separation. |
-| `signoz.orisoObservability.agentForwarding` | `false` | Add the existing private webhook alongside Slack on the six core alerts on Dev. Follow the [Dev forwarding runbook](signoz-dev.md#forward-dev-alerts-to-buzz-and-openclaw). |
+| `signoz.orisoObservability.agentForwarding` | `false` | Add the existing private webhook alongside Slack on the seven core alerts on Dev. Follow the [Dev forwarding runbook](signoz-dev.md#forward-dev-alerts-to-buzz-and-openclaw). |
 | `signoz.orisoObservability.channelName` | `oriso-alerts-slack` | Existing channel the rules route to. |
 | `signoz.orisoObservability.apiKeySecret.name` / `.key` | `""` / `apiKey` | Existing Secret with the SigNoz API key; the name is required when on. |
 
@@ -157,6 +159,7 @@ population with the cluster inventory during the installed acceptance check.
 | Data store reachability | No successful observation of MariaDB, MongoDB, RabbitMQ or Redis for five minutes, with continuous collector coverage. Each service has its own rule. | Critical |
 | Keycloak login failures | More than five times the usual failed-login count over ten minutes. The reference is the previous hour, excluding the evaluated ten minutes. | Warning |
 | TLS certificate expiry | Less than 21 days until expiry, including certificates whose expiry has already passed, grouped by Certificate namespace and name. | Warning |
+| Job failed | A Job or CronJob run has failed pods, no success and no active pod for two minutes. Reported for one hour after each failure. | Warning |
 | PVC capacity | Strictly above 75%, 85%, or 95% on its fullest reporting mount. Only the highest applicable tier matches. | Info / Warning / Critical |
 | Node filesystem capacity | Strictly above 85% using the kubelet's node filesystem measurements. | Warning |
 
@@ -171,6 +174,13 @@ Pod UID and container name through changes of
 runtime container ID. It evaluates containers sampled at both ends of the
 15-minute window. Missing intervals, duplicate streams and observed resets of
 the Kubernetes restart count leave the result unknown.
+
+The Job rule covers every namespace the collector reports. Runs of one CronJob
+share its name in the alert. A Job that succeeds on a retry does not alert unless
+a retry pause lasts longer than two minutes. Failed Jobs that Kubernetes keeps for
+weeks stay quiet after the first hour. When the collector was down for more than
+two hours, they can alert once more. A Job that disappears before the collector's
+next 30-second sample is not seen.
 
 The ingress rule checks the controller's request counter per series before
 combining statuses and controller replicas. A sampled route with no 5xx
@@ -430,7 +440,8 @@ python3 files/signoz/signoz_observability.py --mode test-rule --rule unencrypted
 
 # Slack route of every core rule, including those that are quiet while Dev is healthy.
 for rule in provisioning-compensation-failure availability-store-failure \
-  notification-failure unencrypted-room clickhouse-capacity collector-staleness; do
+  notification-failure unencrypted-room clickhouse-capacity collector-staleness \
+  error-log-burst; do
   python3 files/signoz/signoz_observability.py --mode test-rule --rule "$rule" --route-only \
     --api-url "$signoz_target" --environment dev --cluster-name oriso-dev
 done
@@ -451,7 +462,7 @@ work.
 
 Rule slugs for `--mode test-rule`: `provisioning-compensation-failure`,
 `availability-store-failure`, `notification-failure`, `unencrypted-room`,
-`clickhouse-capacity`, `collector-staleness`, and, with `--deployment-identity`,
+`clickhouse-capacity`, `collector-staleness`, `error-log-burst`, and, with `--deployment-identity`,
 `deployment-identity-mismatch` (see [Java deployment identity alert](#java-deployment-identity-alert)).
 
 ### What the test notification does and does not prove
@@ -517,7 +528,7 @@ complete alert acceptance.
 
 To stop the observer, turn off `deploymentIdentity.enabled` while leaving
 the managed observability hook enabled for the upgrade. The hook disables
-the previously owned rule and preserves the six baseline rules. If the entire
+the previously owned rule and preserves the seven baseline rules. If the entire
 hook is disabled in the same upgrade, disable the rule in SigNoz during the
 approved rollback.
 
@@ -634,7 +645,7 @@ Deployments to tags, and the observer then reports four real mismatches.
    Job log and fix the cause. Do not run the alert test.
 
 5. ROLLOUT. Confirm the rule (read-only, Editor API key as above). Expect the
-   six baseline rules plus `deployment-identity-mismatch`.
+   seven baseline rules plus `deployment-identity-mismatch`.
 
    ```bash
    python3 files/signoz/signoz_observability.py --mode check --deployment-identity \
@@ -679,7 +690,7 @@ Deployments to tags, and the observer then reports four real mismatches.
 
 Rollback. Upgrade again with `deploymentIdentity.enabled: false`. The CronJob,
 Role and ConfigMap are removed, and the hook disables its owned rule while the
-six baseline rules stay. Keep the four image keys in a values file that stays,
+seven baseline rules stay. Keep the four image keys in a values file that stays,
 or the same upgrade unpins the images back to the base values. Emergency stop
 without Helm: `kubectl -n caritas patch cronjob <release>-signoz-deployment-identity -p '{"spec":{"suspend":true}}'`
 and disable the rule in the SigNoz UI. The next upgrade restores both.
@@ -695,7 +706,7 @@ environment.
 ## Rollback
 
 Re-deploy the last reviewed chart revision. If alert noise itself is the
-incident, disable the six `ORISO <environment> | ...` rules in SigNoz; leave
+incident, disable the seven `ORISO <environment> | ...` rules in SigNoz; leave
 the channel alone. Setting `signoz.orisoObservability.enabled=false` stops
 future hook runs but intentionally does not delete server-side dashboards,
 rules, or routes.

@@ -59,6 +59,13 @@ PLATFORM_SIGNALS = {
         "metrics": ("k8s.container.status.reason",),
         "match": ',"k8s.container.status.reason"="CrashLoopBackOff"',
     },
+    "platform-job-failed": {
+        "kind": "job", "fields": ("k8s.namespace.name", "k8s.job.name"),
+        "metrics": (
+            "k8s.job.failed_pods", "k8s.job.active_pods",
+            "k8s.job.successful_pods", "k8s.job.desired_successful_pods",
+        ),
+    },
     "platform-pvc-capacity": {
         "kind": "pvc", "fields": ("k8s.namespace.name", "k8s.persistentvolumeclaim.name"),
         "metrics": ("k8s.volume.available", "k8s.volume.capacity"),
@@ -159,6 +166,7 @@ REQUIRED_ALERT_SLUGS = {
     "unencrypted-room",
     "clickhouse-capacity",
     "collector-staleness",
+    "error-log-burst",
 }
 AGENT_CHANNEL = "oriso-alerts-agents"
 FORWARD_RULE = "oriso_forward_rule"
@@ -174,6 +182,7 @@ ALLOWED_GROUPS = {
     "k8s.namespace.name",
     "k8s.node.name",
     "k8s.pod.name",
+    "log.level",
     "operation",
     "outcome",
     "resource",
@@ -584,6 +593,31 @@ def _crashloop_query(selector: str, scope: str, grouping: str, *, guarded: bool)
     return f"max by ({grouping}) ({violation}) and (count by ({grouping}) ({fresh}) == 1)"
 
 
+def _job_failure(selectors: tuple[str, ...], grouping: str, *, guarded: bool) -> str:
+    # Collector labels change when its pod moves; the Job UID does not.
+    identity = grouping + ', "k8s.job.uid"'
+
+    def latest(selector: str, offset: str, window: str = "1h") -> str:
+        # The lookback keeps a Job that its history limit or TTL already removed.
+        return f"max by ({identity}) (last_over_time({selector}[{window}] offset {offset}))"
+
+    def failed_at(offset: str, window: str = "1h") -> str:
+        failed, active, succeeded, desired = (latest(item, offset, window) for item in selectors)
+        return f"(({failed} > bool 0) * ({active} == bool 0) * ({succeeded} < bool {desired}))"
+
+    if guarded:
+        # Two minutes without an active pod separates a failed Job from a retry pause.
+        failing = " * ".join(failed_at(offset) for offset in ("0s", "1m", "2m"))
+        # Kubernetes keeps failed Jobs for weeks. Report each failure for one hour only.
+        reported = f"({failed_at('1h', '2h')} == 1)"
+        state = f"(({failing}) unless {reported}) or (0 * ({failing}))"
+    else:
+        state = f"{latest(selectors[0], '0s')} and {latest(selectors[0], '2m')}"
+    # Runs of one CronJob share its name, without the schedule number.
+    named = f'label_replace({state}, "k8s.job.name", "$1", "k8s.job.name", "(.+)-[0-9]{{8,}}")'
+    return f"max by ({grouping}) ({named})"
+
+
 def _platform_query(
     slug: str, environment: str, cluster_name: str, *, guarded: bool,
 ) -> dict[str, Any]:
@@ -609,6 +643,8 @@ def _platform_query(
         expression = _keycloak_login_spike(*selectors, grouping, guarded=guarded)
     elif kind == "crashloop":
         expression = _crashloop_query(selectors[0], scope, grouping, guarded=guarded)
+    elif kind == "job":
+        expression = _job_failure(selectors, grouping, guarded=guarded)
     elif not guarded:
         population = " or ".join(f"present_over_time({selector}[5m])" for selector in selectors)
         expression = f"max by ({grouping}) ({population})"
@@ -2076,7 +2112,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--agent-forwarding",
         action="store_true",
         default=os.environ.get("ORISO_AGENT_FORWARDING", "false").lower() == "true",
-        help="Add the existing agent webhook to the six core catalog alerts on Dev",
+        help="Add the existing agent webhook to the seven core catalog alerts on Dev",
     )
     parser.add_argument(
         "--conformance",
