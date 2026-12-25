@@ -61,6 +61,11 @@ def main():
         'name': 'userservice-configmap-env', 'key': 'KEYCLOAK_BACKEND_ADMIN_SERVICE_SUBJECT'}
     assert config['KEYCLOAK_BACKEND_ADMIN_SERVICE_SUBJECT'] == '00000000-0000-4000-8000-000000000001'
     assert 'KEYCLOAK_CONFIG_ADMIN_PASSWORD' not in user_env
+    # Admin API goes in-cluster (privateAdministration-safe); issuer checks keep the public URL.
+    assert config['KEYCLOAK_INTERNAL_ADMIN_URL'] == 'http://keycloak.default:8080/auth'
+    assert config['KEYCLOAK_AUTH_SERVER_URL'].startswith('https://')
+    assert user_env['KEYCLOAK_INTERNAL_ADMIN_URL']['valueFrom']['configMapKeyRef'] == {
+        'name': 'userservice-configmap-env', 'key': 'KEYCLOAK_INTERNAL_ADMIN_URL'}
     for key in ('keycloakBackendTechnicalClientSecret', 'keycloakBackendAdminClientSecret'):
         missing, _ = render('--set-string', 'global.secrets.' + key + '=')
         assert missing.returncode != 0, 'Missing backend credentials must fail before deployment'
