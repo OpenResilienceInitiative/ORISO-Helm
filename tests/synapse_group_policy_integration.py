@@ -123,11 +123,42 @@ def require(status, body, expected, label):
     return body
 
 
+def check_upgrade(origin, room_id, sender, receiver):
+    base = f'/_matrix/client/v3/rooms/{room_id}'
+    message = {'msgtype': 'm.text', 'body': 'migration test'}
+    sent = request(origin, base + '/send/m.room.message/upgrade', message, sender, method='PUT')
+    event = require(*sent, 200, 'send after migration')['event_id']
+    read = request(origin, base + '/event/' + event, token=receiver)
+    assert require(*read, 200, 'read after migration')['content'] == message
+    membership = base + '/state/org.matrix.msc3401.call.member/creator'
+    active = {'application': 'm.call', 'device_id': 'fixture'}
+    require(*request(origin, membership, active, sender, method='PUT'), 200, 'publish membership')
+    schedule = membership + '?org.matrix.msc4140.delay=18000'
+    delayed = request(origin, schedule, {}, sender, method='PUT')
+    delay_id = require(*delayed, 200, 'schedule delayed leave')['delay_id']
+    path = '/_matrix/client/unstable/org.matrix.msc4140/delayed_events/' + delay_id
+    require(*request(origin, path + '/restart', {}), 401, 'token required')
+    # Cross the original 18s deadline with 8s of margin on the renewed timer.
+    for _ in range(2):
+        time.sleep(10)
+        require(*request(origin, path + '/restart', {}, sender), 200, 'restart')
+    state = request(origin, membership, token=receiver)
+    assert require(*state, 200, 'renewed membership') == active
+    require(*request(origin, path + '/cancel', {}, sender), 200, 'cancel')
+    time.sleep(20)
+    state = request(origin, membership, token=receiver)
+    assert require(*state, 200, 'cancelled leave must not fire') == active
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--database', choices=['sqlite', 'postgres'], default='sqlite')
     parser.add_argument('--without-module', action='store_true')
+    parser.add_argument('--upgrade-smoke', action='store_true',
+                        help='migrate the old DB without AVV and verify chat and call renewals')
     args = parser.parse_args()
+    if args.upgrade_smoke and args.without_module:
+        parser.error('choose one scenario')
     run = 'avv294-' + uuid.uuid4().hex[:10]
     network, synapse, owner, pg = [run + suffix for suffix in ['-net', '-synapse', '-owner', '-pg']]
     containers = []
@@ -157,7 +188,7 @@ def main():
             target.write_text(json.dumps(state))
             target.replace(fixture / 'policy.json')
 
-        def run_synapse(enabled):
+        def run_synapse(enabled, image=IMAGE):
             modules = '''modules:
  - module: oriso_group_policy.GroupPolicy
    config:
@@ -195,6 +226,7 @@ def main():
 pid_file: /data/homeserver.pid
 public_baseurl: http://test.local/
 report_stats: false
+max_event_delay_duration: 24h
 enable_registration: true
 enable_registration_without_verification: true
 macaroon_secret_key: fixture-macaroon-only
@@ -229,7 +261,7 @@ rc_invites:
                    '-e', 'SYNAPSE_CONFIG_PATH=/fixture/homeserver.yaml', '-e', 'PYTHONPATH=/modules',
                    '--mount', f'type=bind,source={fixture},target=/fixture',
                    '--mount', f'type=bind,source={ROOT / "files/matrix"},target=/modules,readonly',
-                   '--mount', f'type=volume,source={run}-data,target=/data', IMAGE)
+                   '--mount', f'type=volume,source={run}-data,target=/data', image)
             containers.append(synapse)
             origin = 'http://' + docker('port', synapse, '8008/tcp')
             for _ in range(120):
@@ -304,6 +336,24 @@ rc_invites:
 
             def join(room_id, actor_token):
                 return request(origin, f'/_matrix/client/v3/join/{room_id}', {}, actor_token)
+
+            if args.upgrade_smoke:
+                import yaml
+                images = {yaml.safe_load((ROOT / f'values-{env}.yaml').read_text())['matrix']['image']
+                          for env in ('dev', 'pre-dev')}
+                assert len(images) == 1
+                target = images.pop()
+                first = room()
+                invite(first, '@former:test.local')
+                require(*join(first, former), 200, 'join before migration')
+                docker('rm', '-f', synapse)
+                containers.remove(synapse)
+                if '@sha256:' not in target:
+                    raise AssertionError('upgrade target must be pinned')
+                origin, _ = run_synapse(False, target)
+                check_upgrade(origin, first, creator, former)
+                print(f'PASS {IMAGE} -> {target} ({args.database}): chat and authenticated renewals')
+                return
 
             first = room()
             invite(first, '@former:test.local')
