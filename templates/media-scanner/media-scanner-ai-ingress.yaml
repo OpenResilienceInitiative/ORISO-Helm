@@ -1,0 +1,47 @@
+{{- if eq (include "oriso.mediaScanner.aiEnabled" .) "true" }}
+# AI media path at the edge (ADR-019, ORISO-Frontend#2976). Off by default.
+#
+# The client reaches it via VITE_MEDIA_SCANNER_AI_URL and
+# VITE_MEDIA_SCANNER_AI_VERDICT_URL (frontend configmap). The `/_media_ai`
+# prefix is rewritten away:
+#   /_media_ai/_matrix/media_proxy/unstable/...  -> scanner  :8080 (same API as
+#                                                   the base path)
+#   /_media_ai/verdict/<server_name>/<media_id>  -> verdict sidecar, GET only
+#
+# Fail-closed like the base path: no fallback backend, so a scaled-down AI
+# scanner answers 5xx and never hands a file out unchecked.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    # Scanning a large file takes longer than a plain proxy GET, and the AI
+    # check adds the provider round trip.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: {{ .Values.mediaScanner.proxyTimeoutSeconds | quote }}
+    nginx.ingress.kubernetes.io/proxy-send-timeout: {{ .Values.mediaScanner.proxyTimeoutSeconds | quote }}
+    nginx.ingress.kubernetes.io/proxy-body-size: {{ .Values.mediaScanner.maxUploadSize | quote }}
+    nginx.ingress.kubernetes.io/rewrite-target: /$1
+    nginx.ingress.kubernetes.io/use-regex: 'true'
+  name: media-scanner-ai-ingress
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: '{{ .Values.global.domainName }}'
+    http:
+      paths:
+      - backend:
+          service:
+            name: media-scanner-ai
+            port:
+              number: 8080
+        path: /_media_ai/(_matrix/media_proxy/unstable/.*)
+        pathType: ImplementationSpecific
+      - backend:
+          service:
+            name: media-scanner-ai
+            port:
+              number: {{ include "oriso.mediaScanner.verdictPort" . }}
+        path: /_media_ai/(verdict/.*)
+        pathType: ImplementationSpecific
+{{- end }}

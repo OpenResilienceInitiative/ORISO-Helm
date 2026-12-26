@@ -13,14 +13,26 @@ With `mediaScanner.enabled: true`:
 
 | Object | Purpose |
 | --- | --- |
-| `Deployment/media-scanner` | matrix-content-scanner plus a ClamAV sidecar |
+| `Deployment/media-scanner` | matrix-content-scanner plus a ClamAV sidecar; virus scan only |
 | `Service/media-scanner` | ClusterIP `:8080` |
-| `ConfigMap/media-scanner-config` | scanner config plus the scan scripts |
+| `ConfigMap/media-scanner-config` | scanner config plus the virus-only scan script |
 | `Ingress/media-scanner-ingress` | `/_matrix/media_proxy` → scanner |
 | `Ingress/media-scanner-direct-media-block-ingress` | 403 on the unscanned route |
 
 and `VITE_MEDIA_SCANNER_URL` in the frontend configmap, so clients know where
 the scanner lives. While the scanner is off that value is the empty string.
+`VITE_MEDIA_SCANNER_IMAGE_CHECK` is always `"false"`: this base scanner never
+runs the AI image check, not even with `aiCheck.enabled`.
+
+With `aiCheck.enabled` as well (and its gates, see below), a second, separate
+path is added. See "Two check paths".
+
+| Object | Purpose |
+| --- | --- |
+| `Deployment/media-scanner-ai` | matrix-content-scanner, ClamAV sidecar, verdict sidecar; ClamAV then the AI check |
+| `Service/media-scanner-ai` | ClusterIP `:8080` (scanner), `:8081` (verdicts) |
+| `ConfigMap/media-scanner-ai-config` | scanner config, AI scan script, `ai-check.py`, `verdict-server.py` |
+| `Ingress/media-scanner-ai-ingress` | `/_media_ai/...` → AI scanner and verdict sidecar, prefix rewritten away |
 
 ## Dev intake scanner for UserService
 
@@ -76,6 +88,7 @@ repository, undownloadable.
 | 0 | clean | yes |
 | 1 | the file was rejected (infected, unsafe imagery) | yes |
 | 2 | the check could not be performed (clamd down, timeout, garbled reply) | **no** |
+| 3 | the AI check answered UNSURE (AI path only); still blocks | yes |
 
 Separating 1 from 2 matters: a signature-update outage or a restarting clamd
 must not pin a perfectly clean file to "blocked" for the whole cache TTL. Both
@@ -166,9 +179,89 @@ mediaScanner:
     existingSecret: media-scanner-ai-key
 ```
 
-On provider outage, timeout, non-2xx, or any answer that is not an explicit
-`SAFE`, the file is quarantined. `ai-check.py` is the single integration point:
-swapping it for a self-hosted model changes nothing else in the pipeline.
+Switching it on does **not** change the base scanner: `media-scanner` stays
+virus-only. It adds the AI path described in the next section, and clients use
+that path only in rooms whose Admin switch is on.
+
+The model must answer exactly `SAFE`, `UNSAFE` or `UNSURE` (exact match after
+trimming and upper-casing; no substring matching):
+
+| Answer | `ai-check.py` exit | Verdict word |
+| --- | --- | --- |
+| `SAFE` | 0 | `clean` |
+| `UNSAFE` | 1 | `unsafe` |
+| `UNSURE` | 3 (cached, blocks) | `uncertain` |
+| provider outage, timeout, non-2xx, bad body, any other answer | 2 (not cached) | `unavailable` |
+
+Every outcome other than `SAFE` blocks the file on this path.
+`ai-check.py` is the single integration point: swapping it for a self-hosted
+model changes nothing else in the pipeline.
+
+## Two check paths (ORISO-Frontend#2976)
+
+The AI image check may only apply in rooms whose Admin switch (per Träger and
+chat type) is on. The chart therefore offers two independent scanners, and the
+recipient's client picks one per room:
+
+| Path | Client setting | Edge URL | Checks |
+| --- | --- | --- | --- |
+| base | `VITE_MEDIA_SCANNER_URL` | `https://<domain>/_matrix/media_proxy/unstable/...` | ClamAV |
+| AI | `VITE_MEDIA_SCANNER_AI_URL` | `https://<domain>/_media_ai/_matrix/media_proxy/unstable/...` | ClamAV, then the AI check |
+| verdicts | `VITE_MEDIA_SCANNER_AI_VERDICT_URL` | `https://<domain>/_media_ai/verdict/<server_name>/<media_id>` | read-only |
+
+Both AI URLs are the empty string unless the AI path renders. The ingress
+rewrites the `/_media_ai` prefix away, so the AI scanner serves the same API as
+the base one. Both paths are fail-closed in the same way, and the direct
+Synapse route stays closed by `blockDirectMediaAccess` whichever path a room
+uses.
+
+### Verdict endpoint
+
+matrix-content-scanner 1.3.0 answers `403 MCS_MEDIA_NOT_CLEAN` for every
+non-zero exit, so the scanner response alone cannot tell a virus from unsafe
+imagery, an unsure model or a failed check. On the AI path only, the scan
+script therefore records one word per file. The scanner writes each file to
+`<temp_directory>/<server_name>/<media_id>` before it calls the script; the
+script takes both ids from that path (exactly two segments, server name
+`[A-Za-z0-9._:-]`, media id `[A-Za-z0-9_-]`, otherwise nothing is recorded) and
+writes the word to a pod-local emptyDir. Recording is best effort and never
+changes the exit code.
+
+A small sidecar (`verdict-server`, the pinned scanner image running the
+stdlib-only `verdict-server.py` from the ConfigMap, non-root, read-only root
+filesystem) serves it:
+
+```text
+GET /_media_ai/verdict/<server_name>/<media_id>
+200 {"verdict": "clean" | "virus" | "unsafe" | "uncertain" | "unavailable"}
+404 {"error": "unknown"}           no verdict recorded, or older than the TTL
+400 {"error": "invalid media id"}  ids outside the patterns above, traversal
+405                                any method other than GET
+```
+
+Responses are `application/json` with `Cache-Control: no-store`. Entries
+older than `resultCache.ttl` are ignored and pruned. The verdicts live only in
+the pod: a restart or a second replica means `404` for files scanned
+elsewhere; the client then treats the file as unknown and keeps it blocked.
+
+| Word | Meaning |
+| --- | --- |
+| `clean` | ClamAV and the AI check passed |
+| `virus` | ClamAV found malware |
+| `unsafe` | the model answered `UNSAFE` |
+| `uncertain` | the model answered `UNSURE` |
+| `unavailable` | a check could not be performed (clamd or provider down, timeout, unexpected answer), or the file was empty |
+
+### What the client may do
+
+- `clean`: the AI path already released the file.
+- `uncertain` or `unavailable`: the client may offer an explicit own-risk
+  download through the **virus-only base path**. That download is still
+  virus-scanned and fail-closed.
+- `unsafe` or `virus`: never. No own-risk download on any path.
+- `404`, or no answer: treat as blocked; do not fall back to the base path.
+
+The verdict only explains a block; it never releases a file by itself.
 
 ## Image pins
 
@@ -219,6 +312,10 @@ restarted pod is current within minutes when egress works.
 - **Rate limits:** the ClamAV CDN blocks clients that update too often. Keep
   one replica per environment unless there is a measured need, and do not
   restart the pod in a loop.
+- **AI path:** `media-scanner-ai` runs its own ClamAV sidecar (same pin,
+  same resources), so it also updates on its own and needs the same egress,
+  plus HTTPS to the AI provider. With `networkPolicies.namespaceEgress`, the chart adds
+  `media-scanner-ai` to `internetPods` while the AI path renders.
 
 ## Operator checklist (Dev)
 
@@ -254,8 +351,12 @@ Nothing in this chart rolls out on its own. For each environment:
 
 `tests/render_media_scanner_test.py` renders the chart and asserts the four
 promises above: off by default, pinned by digest, secrets by reference only, and
-fail-closed routing including the AI gate. Run it with `python3` from the chart
-root; it needs `helm` and PyYAML.
+fail-closed routing including the AI gate. It also covers the two paths: the
+base scanner never calls the AI check, the AI path renders only behind its
+gates, and the rendered `scan.py`, `ai-check.py` and `verdict-server.py` are run
+against a fake clamd and a fake provider (exit codes, verdict words, traversal
+and method checks, pruning). Run it with `python3` from the chart root; it
+needs `helm` and PyYAML.
 
 `tests/media_scanner_eicar_test.py` is the runtime proof (ORISO-Helm#672). It
 renders the chart with `values-dev.yaml`, starts the pinned scanner and ClamAV

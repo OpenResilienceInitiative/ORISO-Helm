@@ -25,3 +25,13 @@ data:
   # deployed. Empty means "no scanner": the client keeps the pre-scanner
   # behaviour instead of pointing at an endpoint that answers 404.
   VITE_MEDIA_SCANNER_URL: {{ if (.Values.mediaScanner).enabled }}{{ printf "https://%s/_matrix/media_proxy/unstable" .Values.global.domainName | quote }}{{ else }}""{{ end }}
+  # The base scanner above is virus-only (ClamAV), also when the AI check is
+  # on, so it must never claim an image check. The AI check has its own path,
+  # which the client uses only in rooms whose Admin switch is on
+  # (ORISO-Frontend#2976).
+  VITE_MEDIA_SCANNER_IMAGE_CHECK: "false"
+  # AI path (ADR-019): scanner API and verdict endpoint, rendered only with
+  # mediaScanner.aiCheck.enabled and its gates. Empty means "no AI path".
+  {{- $mediaAi := and (.Values.mediaScanner).enabled (dig "aiCheck" "enabled" false (.Values.mediaScanner | default dict)) }}
+  VITE_MEDIA_SCANNER_AI_URL: {{ if $mediaAi }}{{ printf "https://%s/_media_ai/_matrix/media_proxy/unstable" .Values.global.domainName | quote }}{{ else }}""{{ end }}
+  VITE_MEDIA_SCANNER_AI_VERDICT_URL: {{ if $mediaAi }}{{ printf "https://%s/_media_ai/verdict" .Values.global.domainName | quote }}{{ else }}""{{ end }}

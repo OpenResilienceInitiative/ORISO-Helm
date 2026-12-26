@@ -1,0 +1,30 @@
+{{- if eq (include "oriso.mediaScanner.aiEnabled" .) "true" }}
+# AI media path (ADR-019, ORISO-Frontend#2976). Off by default.
+#
+# Same scanner and ClamAV as the base path; the scan script then runs the AI
+# image check. Only rooms whose Admin switch (per Träger and chat type) is on
+# use this path; the client picks it. The gates (sub-processor agreement,
+# referenced API key) fail the render in media-scanner-configmap.yaml.
+#
+# Exit codes: 0 clean, 1 rejected (virus or UNSAFE), 2 check failed (never
+# cached), 3 UNSURE (cached, blocks). The scanner answers all non-zero codes
+# with the same 403, so scan.py also records one word per file for the
+# verdict sidecar (verdict-server.py): clean, virus, unsafe, uncertain,
+# unavailable.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: media-scanner-ai-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: media-scanner-ai
+data:
+  config.yaml: |
+    {{- regexReplaceAll "(?m)^ +$" (include "oriso.mediaScanner.config" . | nindent 4) "" }}
+  scan.py: |
+    {{- regexReplaceAll "(?m)^ +$" (include "oriso.mediaScanner.scanScript" (dict "root" . "ai" true) | nindent 4) "" }}
+  ai-check.py: |
+    {{- regexReplaceAll "(?m)^ +$" (include "oriso.mediaScanner.aiCheckScript" . | nindent 4) "" }}
+  verdict-server.py: |
+    {{- regexReplaceAll "(?m)^ +$" (include "oriso.mediaScanner.verdictServerScript" . | nindent 4) "" }}
+{{- end }}

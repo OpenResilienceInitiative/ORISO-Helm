@@ -127,6 +127,12 @@ caseInsensitive (for rate-limited and blocked paths, as nginx matched them).
 {{- end }}
 {{- $groups = append $groups (dict "name" "media-scanner-ingress" "routes" $media) }}
 {{- end }}
+{{- if eq (include "oriso.mediaScanner.aiEnabled" .) "true" }}
+{{- /* media-scanner-ai-ingress: the AI path, /_media_ai prefix rewritten away. */}}
+{{- $groups = append $groups (dict "name" "media-scanner-ai-ingress" "routes" (list
+  (dict "kind" "regex" "path" "/_media_ai/(_matrix/media_proxy/unstable/.*)" "service" "media-scanner-ai" "port" 8080 "middlewares" (list "traefik-hsts" "traefik-rewrite-media-ai") "bodyLimit" .Values.mediaScanner.maxUploadSize)
+  (dict "kind" "regex" "path" "/_media_ai/(verdict/.*)" "service" "media-scanner-ai" "port" (include "oriso.mediaScanner.verdictPort" . | int) "middlewares" (list "traefik-hsts" "traefik-rewrite-media-ai") "bodyLimit" "0"))) }}
+{{- end }}
 
 {{- if .Values.storybook.enabled }}
 {{- $storybook := list }}

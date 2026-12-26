@@ -137,6 +137,22 @@ class NamespaceEgressPolicyTest(unittest.TestCase):
         self.assertNotIn("internet-egress-keycloak", rendered)
         self.assertIn({"ports": [{"port": 9999}]}, rendered["namespace-egress"]["spec"]["egress"])
 
+    def test_ai_media_path_gets_internet_only_while_it_renders(self):
+        self.assertNotIn("internet-egress-media-scanner-ai", self.policies)
+        ai = (
+            "--set", "mediaScanner.aiCheck.enabled=true",
+            "--set", "mediaScanner.aiCheck.subProcessorAgreementSigned=true",
+            "--set-string", "mediaScanner.aiCheck.existingSecret=media-scanner-ai-key",
+        )
+        documents = render(*ADDON, *ENABLED, *ai)
+        rendered = egress_policies(documents)
+        policy = rendered["internet-egress-media-scanner-ai"]
+        self.assertEqual(policy["spec"]["podSelector"], {"matchLabels": {"app": "media-scanner-ai"}})
+        self.assertTrue(any(selects(policy["spec"]["podSelector"], labels) for labels, _, _ in pods(documents).values()))
+        dropped = egress_policies(render(*ADDON, *ENABLED, *ai,
+                                         "--set", "networkPolicies.namespaceEgress.internetPods.media-scanner-ai=null"))
+        self.assertNotIn("internet-egress-media-scanner-ai", dropped)
+
     def test_clickhouse_in_another_namespace_stays_reachable(self):
         rendered = egress_policies(render(*ADDON, *ENABLED, "--set", "networkPolicies.clickhouseIngress.enabled=false",
                                           "--set-string", "signoz.clickhouse.namespace=telemetry"))
