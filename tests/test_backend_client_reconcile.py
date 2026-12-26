@@ -44,6 +44,8 @@ class ReconcileClientsTest(unittest.TestCase):
         self.bad_claims_client = None
         self.admin_permissions = False
         self.realm_attributes = {'frontendUrl': 'https://keep.example', 'custom': 'kept'}
+        self.realm_settings = {'ssoSessionMaxLifespan': 36000, 'offlineSessionIdleTimeout': 2592000,
+                               'offlineSessionMaxLifespanEnabled': False, 'offlineSessionMaxLifespan': 5184000}
         self.events_config = {'eventsEnabled': False, 'eventsListeners': ['jboss-logging'], 'enabledEventTypes': [],
                               'adminEventsEnabled': False, 'adminEventsDetailsEnabled': False}
         outer = self
@@ -75,9 +77,12 @@ class ReconcileClientsTest(unittest.TestCase):
                     else: answer = {'access_token': 'fixture-master-session'}
                 elif path == '/admin/realms/online-beratung' and self.command == 'GET':
                     answer = {'realm': 'online-beratung', 'adminPermissionsEnabled': outer.admin_permissions,
-                              'attributes': dict(outer.realm_attributes)}
+                              'attributes': dict(outer.realm_attributes), **outer.realm_settings}
                 elif path == '/admin/realms/online-beratung' and self.command == 'PUT':
-                    outer.realm_attributes = payload['attributes']; status = 204  # replaces, like Keycloak
+                    # Like Keycloak: named attributes replace all attributes, other fields are left alone.
+                    payload = dict(payload)
+                    if 'attributes' in payload: outer.realm_attributes = payload.pop('attributes')
+                    outer.realm_settings.update(payload); status = 204
                 elif '/admin/realms/online-beratung/' in path:
                     key = path.split('/admin/realms/online-beratung/')[1]
                     parts = key.split('/')
@@ -561,6 +566,27 @@ class ReconcileClientsTest(unittest.TestCase):
         self.assertIn('PUBLISHED_CLIENT_ABSENT',result.stdout)
         self.assertNotIn(('PUT','/admin/realms/online-beratung'),[e[:2] for e in self.events])
 
+    # TenantService#400: an existing realm gets the session limits that realm.json ships.
+    def test_existing_realm_gets_session_limits_once(self):
+        self.prepare()
+        result=self.run_helper()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('REALM_SESSION_LIMITS_RECONCILED',result.stdout)
+        self.assertEqual(self.realm_settings,{'ssoSessionMaxLifespan':36000,'offlineSessionIdleTimeout':15552000,
+                         'offlineSessionMaxLifespanEnabled':True,'offlineSessionMaxLifespan':15552000})
+        self.assertEqual(self.realm_attributes['custom'],'kept')
+        self.events.clear()
+        result=self.run_helper()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertNotIn(('PUT','/admin/realms/online-beratung'),[e[:2] for e in self.events])
+
+    def test_only_drifted_session_limits_are_sent(self):
+        self.prepare();self.run_helper();self.realm_settings['offlineSessionMaxLifespanEnabled']=False;self.events.clear()
+        result=self.run_helper()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual([e[2] for e in self.events if e[:2]==('PUT','/admin/realms/online-beratung')],
+                         [{'offlineSessionMaxLifespanEnabled':True}])
+
     def test_user_service_client_with_rotated_secret_is_kept(self):
         self.clients['us-uuid']={'id':'us-uuid','clientId':'user-service','secret':'operator-rotated-secret'}
         self.prepare()
@@ -577,5 +603,6 @@ class ReconcileClientsTest(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('us-uuid',self.clients);self.assertFalse(self.events_config['eventsEnabled'])
         self.assertNotIn('adminEventsExpiration',self.realm_attributes)
+        self.assertFalse(self.realm_settings['offlineSessionMaxLifespanEnabled'])
 
 if __name__=='__main__': unittest.main()
