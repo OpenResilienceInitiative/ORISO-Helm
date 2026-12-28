@@ -24,10 +24,15 @@ SAMPLES = (
     ("1:M 23 Dec 2026 17:00:00.123 # x", "WARN"),
     ("1:M 23 Dec 2026 17:00:00.123 * x", "INFO"),
     ("2026-12-23 17:00:00 12 [Warning] x", "WARN"),
+    ("2026-12-23 17:00:00 12 [ERROR] Invalid (old?) table or database name 'lost+found'", "INFO"),
+    ("2026-12-23 17:00:00 12 [ERROR] Invalid (old?) table or database name 'customer-data'", "ERROR"),
     ("2026-12-23 17:00:00.123456+00:00 [error] <0.1.0> x", "ERROR"),
     ('10.0.0.1 - - [23/Dec/2026:17:00:00 +0000] "GET / HTTP/1.1" 200 1 "-"', "INFO"),
     ('10.0.0.1 - - [23/Dec/2026:17:00:00 +0000] "GET / HTTP/1.1" 404 1 "-"', "WARN"),
     ('10.0.0.1 - - [23/Dec/2026:17:00:00 +0000] "GET / HTTP/1.1" 502 1 "-"', "ERROR"),
+    ('10.0.0.1 - [error] [23/Dec/2026:17:00:00 +0000] "GET / HTTP/1.1" 200 1 "-"', "INFO"),
+    ('10.0.0.1 - [fatal] [23/Dec/2026:17:00:00 +0000] "GET / HTTP/1.1" 404 1 "-"', "WARN"),
+    ('10.0.0.1 - [info] [23/Dec/2026:17:00:00 +0000] "GET / HTTP/1.1" 502 1 "-"', "ERROR"),
     # Any visitor can cause these, so they must not feed the error-log-burst alert.
     (NOT_FOUND, "WARN"),
     ('2026/12/23 17:00:00 [error] 12#12: *1 directory index of "/app/" is forbidden, client: x', "WARN"),
@@ -35,6 +40,7 @@ SAMPLES = (
     # A request path must not be able to hide a real nginx error.
     ('2026/12/23 17:00:00 [error] 12#12: *1 connect() failed (111: Connection refused), request: "GET /open() "x" failed (2: "', "ERROR"),
     ('2026/12/23 17:00:00 [error] 12#12: *1 open() "/app/x" failed (13: Permission denied)', "ERROR"),
+    ('2026/12/23 17:00:00 [error] 12#12: *1 connect() failed, request: "GET / HTTP/1.1", referrer: \'[23/Dec/2026:17:00:00 +0000] "GET / HTTP/1.1" 200 1\'', "ERROR"),
     ("Wed Dec 23 18:13:27 2026 -> SelfCheck: Database status OK.", "INFO"),
     ("Wed Dec  3 08:13:27 2026 -> ERROR: x", "ERROR"),
     ("Removing file: Dec 23, 2026, 1:00:00 AM\t/data/x", "INFO"),
