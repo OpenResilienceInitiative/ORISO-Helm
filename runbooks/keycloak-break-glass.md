@@ -74,6 +74,32 @@ kc create "users/$RA_ID/logout" -r "$REALM"
 If `global.keycloak.bootstrapUsers.realmAdmin.disableExisting` is true, the next install or upgrade disables it again
 anyway.
 
+## When private administration is on
+
+With `global.keycloak.privateAdministration: true` (on for Dev since ORISO-Helm#778), the public routes refuse
+`/auth/admin` and the `master` realm with 403. There is no browser admin console then. The operator route is the
+command line above: `kcadm` inside the Keycloak pod talks to `localhost:8080` and never passes the public routes.
+
+- The ORISO Admin app, app-realm sign-in and the ORISO-realm token endpoint stay public.
+- UserService calls the admin API in-cluster through `KEYCLOAK_INTERNAL_ADMIN_URL` (ORISO-UserService#2005).
+  Hook Jobs already use the in-cluster address.
+- A script that needs the admin REST API from an operator machine goes through a tunnel, never the public host:
+
+```text
+ssh -L 18080:127.0.0.1:18080 <operator>@<cluster host> \
+  kubectl -n caritas port-forward --address 127.0.0.1 svc/keycloak 18080:8080
+# then use http://127.0.0.1:18080/auth on the operator machine
+```
+
+**Check after enabling:** from outside, `/auth/admin/` and `/auth/realms/master/.well-known/openid-configuration`
+return 403, and `/auth/realms/<app realm>/.well-known/openid-configuration` returns 200. Then sign in to the ORISO
+Admin app, and check one UserService admin call (for example a username availability check).
+
+**Rollback:** set `global.keycloak.privateAdministration` back to `false` and upgrade, or on a hand-applied Traefik
+Dev edge delete the IngressRoute `keycloak-private-administration-traefik` (and the Ingress
+`keycloak-private-administration` where ingress-nginx serves). Public administration is back at once. Record when and
+why in the issue.
+
 ## How a use is noticed
 
 The chart does not configure event storage for `master`. The ORISO realm keeps `eventsEnabled` and

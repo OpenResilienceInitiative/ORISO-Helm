@@ -42,6 +42,12 @@ global:
   # The live Dev release does not read this file: it passes
   # values-dev-operator-access.yaml instead (keep both in step).
   healthDashboardOperatorAccess: true
+  # Helm#778: the public routes refuse Keycloak administration and the master
+  # realm. Operators use kcadm inside the Keycloak pod, command line only
+  # (runbooks/keycloak-break-glass.md). UserService reaches the admin API
+  # in-cluster (UserService#2005). Rollback: set this to false.
+  keycloak:
+    privateAdministration: true
   # MariaDB loses no scheduling or eviction contest to stateless pods on Dev
   # (Helm#576). Dev is a single-release cluster, so the chart creates the class.
   datastorePriorityClass:

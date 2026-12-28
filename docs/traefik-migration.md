@@ -57,7 +57,8 @@ DNS or the load balancer. Nothing in this change switches traffic.
 ## Private Keycloak administration
 
 Leave `global.keycloak.privateAdministration` off until operators have a
-separate, tested route to Keycloak through a private network or VPN. This
+separate, tested route to Keycloak: a private network or VPN, or, as on Dev,
+`kcadm` inside the Keycloak pod (runbooks/keycloak-break-glass.md). This
 setting does not provision that route. Verify operator sign-in, emergency
 access, service accounts, provisioning and account recovery through the
 private route first. Check how services resolve the configured Keycloak
