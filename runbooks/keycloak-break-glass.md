@@ -33,18 +33,22 @@ that nobody announced is treated as an incident.
 
 ## How to use it
 
-Use it from inside the cluster with `kcadm`. The credential stays in the pod environment and is never printed. Prefer a
-short-lived personal admin over enabling `realmadmin`.
+Use it from inside the cluster with `kcadm`. The password is piped from the Secret into the pod and is never printed. Do
+not use the pod's own `KEYCLOAK_ADMIN_PASSWORD`: the pod reads it only when it starts, and a changed Secret does not
+restart Keycloak, so after a rotation it is the old password. Prefer a short-lived personal admin over enabling
+`realmadmin`.
 
 **For operators — open an admin session in the Keycloak pod (skip if you only need the procedure):**
 ```text
 NS=caritas   # release namespace
-kubectl -n "$NS" exec -it deploy/keycloak -- /bin/bash
-# inside the pod; the variables come from keycloak-secret-env
-KC=/opt/keycloak/bin/kcadm.sh
-$KC config credentials --server http://localhost:8080/auth --realm master \
-  --user "$KEYCLOAK_ADMIN" --password "$KEYCLOAK_ADMIN_PASSWORD" --config /tmp/kcadm.config
-alias kc="$KC --config /tmp/kcadm.config"
+# sign in with the current password from the Secret
+kubectl -n "$NS" get secret keycloak-secret-env -o jsonpath='{.data.KEYCLOAK_ADMIN_PASSWORD}' | base64 -d |
+  kubectl -n "$NS" exec -i deploy/keycloak -c keycloak -- bash -c 'IFS= read -r P
+    /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080/auth --realm master \
+      --user "$KEYCLOAK_ADMIN" --password "$P" --config /tmp/kcadm.config'
+kubectl -n "$NS" exec -it deploy/keycloak -c keycloak -- /bin/bash
+# inside the pod; kcadm accepts --config only after the subcommand
+kc() { /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config; }
 # ... work ...
 rm -f /tmp/kcadm.config; exit
 ```
