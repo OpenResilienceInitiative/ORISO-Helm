@@ -52,6 +52,10 @@ spec:
       backoffLimit: 0
       activeDeadlineSeconds: 120
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: signoz-browser-vitals
+            app.kubernetes.io/instance: {{ .Release.Name }}
         spec:
           automountServiceAccountToken: false
           restartPolicy: Never
