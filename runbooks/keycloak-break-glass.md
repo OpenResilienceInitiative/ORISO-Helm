@@ -76,7 +76,8 @@ anyway.
 
 ## When private administration is on
 
-With `global.keycloak.privateAdministration: true` (on for Dev since ORISO-Helm#778), the public routes refuse
+With `global.keycloak.privateAdministration: true` (set for Dev in `values-dev.yaml`, ORISO-Helm#778; a live release
+follows the values it was upgraded with), the public routes refuse
 `/auth/admin` and the `master` realm with 403. There is no browser admin console then. The operator route is the
 command line above: `kcadm` inside the Keycloak pod talks to `localhost:8080` and never passes the public routes.
 
@@ -86,7 +87,8 @@ command line above: `kcadm` inside the Keycloak pod talks to `localhost:8080` an
 - A script that needs the admin REST API from an operator machine goes through a tunnel, never the public host:
 
 ```text
-ssh -L 18080:127.0.0.1:18080 <operator>@<cluster host> \
+# -t: closing the session also stops the port-forward on the host
+ssh -t -L 18080:127.0.0.1:18080 <operator>@<cluster host> \
   kubectl -n caritas port-forward --address 127.0.0.1 svc/keycloak 18080:8080
 # then use http://127.0.0.1:18080/auth on the operator machine
 ```
@@ -95,10 +97,11 @@ ssh -L 18080:127.0.0.1:18080 <operator>@<cluster host> \
 return 403, and `/auth/realms/<app realm>/.well-known/openid-configuration` returns 200. Then sign in to the ORISO
 Admin app, and check one UserService admin call (for example a username availability check).
 
-**Rollback:** set `global.keycloak.privateAdministration` back to `false` and upgrade, or on a hand-applied Traefik
-Dev edge delete the IngressRoute `keycloak-private-administration-traefik` (and the Ingress
-`keycloak-private-administration` where ingress-nginx serves). Public administration is back at once. Record when and
-why in the issue.
+**Rollback:** set `global.keycloak.privateAdministration` back to `false` in the values the release is upgraded with (on
+Dev, the host's `values.yaml`) and upgrade. To restore public administration at once, without an upgrade, do both: set
+that value to `false`, and delete the IngressRoute `keycloak-private-administration-traefik` (and the Ingress
+`keycloak-private-administration` where ingress-nginx serves). If the value stays `true`, the next upgrade brings the
+block back. Record when and why in the issue.
 
 ## How a use is noticed
 
@@ -126,8 +129,9 @@ without an announcement, is an incident.
 Fresh imports already ship it disabled. Existing realms keep whatever state they have until an operator opts in:
 
 1. Confirm the master break-glass session above works in that environment.
-2. Confirm that nobody still signs in as `realmadmin`. In the Admin Console, open the user's sessions, read the
-   last-login events if events are on, and ask the team.
+2. Confirm that nobody still signs in as `realmadmin`. In a break-glass session, set `REALM` and `RA_ID` as in "How to
+   use it", list the user's sessions with `kc get "users/$RA_ID/sessions" -r "$REALM"`, read the logins with
+   `kc get events -r "$REALM" -q type=LOGIN -q user="$RA_ID"` if events are on, and ask the team.
 3. Set `global.keycloak.bootstrapUsers.realmAdmin.disableExisting: true` in the environment values and upgrade. The
    `keycloak-reconcile-service-identities` hook disables the user and ends its sessions after the client reconcile
    has succeeded. It prints `REALM_ADMIN_DISABLED`, or `REALM_ADMIN_ABSENT` if the user does not exist. Repeat runs
