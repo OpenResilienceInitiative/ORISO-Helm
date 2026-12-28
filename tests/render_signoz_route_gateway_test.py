@@ -78,7 +78,9 @@ def main():
     assert "http://caritas-signoz-otel-collector:4400/v1/metrics" in isolated
     assert "/v1/traces" not in isolated and "/signoz/" not in isolated
     assert isolated.count(" /_oriso_otlp_error;") == 1
+    # Dev's vitals check needs Web Vitals, so it goes off with them.
     ui_only = dev(PREPARE, "global.observability.webVitals.enabled=false",
+                  "signoz.orisoObservability.browserVitalsCheck.enabled=false",
                   "global.observability.e2eTraceIngest.enabled=false",
                   "signoz.otelCollector.ports.otlp-e2e.enabled=false")
     assert "_oriso_otlp_error" not in ui_only[("ConfigMap", GATEWAY)]["data"]["nginx.conf"]
