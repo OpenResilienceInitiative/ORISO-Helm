@@ -135,7 +135,7 @@ contents after a known test run as part of ORISO-E2E#97.
 ## Dev platform alerts
 
 `signoz.orisoObservability.platformAlerts.enabled` defaults to `false`. Enable it
-on Dev after the Kubernetes collector, ingress-nginx app scrape, and data store
+on Dev after the Kubernetes collector, ingress controller scrape, and data store
 metrics are reporting. The chart requires both `global.observability.appMetrics`
 and `global.observability.dbMetrics` to enable these rules. It also requires
 `global.observability.externalCertManagerNamespace` for certificate discovery.
@@ -147,13 +147,13 @@ population with the cluster inventory during the installed acceptance check.
 | Rule | Trigger | Severity |
 | --- | --- | --- |
 | Node NotReady | `Ready=False` or `Ready=Unknown` in four consecutive populated 30-second intervals. | Critical |
-| Critical Deployment unavailable | Available replicas below desired in ten consecutive 30-second intervals for `ingress-nginx-controller`, `ip-anonymizer`, `keycloak`, `userservice`, `matrix-synapse`, or `frontend`. | Critical |
+| Critical Deployment unavailable | Available replicas below desired in ten consecutive 30-second intervals for `ingress-nginx-controller`, `traefik`, `ip-anonymizer`, `keycloak`, `userservice`, `matrix-synapse`, or `frontend`. | Critical |
 | Deployment unavailable | Same replica check for other Deployments. | Warning |
 | StatefulSet unready | Ready replicas below desired in ten consecutive 30-second intervals. | Warning |
 | Container CrashLoopBackOff | A current `CrashLoopBackOff` condition in the last 30 seconds. | Critical |
 | Container restart count increase | The observed restart count rises by more than three in 15 minutes for the same Pod UID and container. | Critical |
 | IP anonymizer unavailable | Fewer than one available replica in two populated 30-second intervals for `caritas/ip-anonymizer`. | Critical |
-| Ingress 5xx rate | Strictly more than 2% of observed requests over five minutes, grouped by ingress namespace and name. | Critical |
+| Ingress 5xx rate | Strictly more than 2% of observed requests over five minutes, grouped by ingress namespace and name. For Traefik, grouped by service and by entry point. | Critical |
 | Data store reachability | No successful observation of MariaDB, MongoDB, RabbitMQ or Redis for five minutes, with continuous collector coverage. Each service has its own rule. | Critical |
 | Keycloak login failures | More than five times the usual failed-login count over ten minutes. The reference is the previous hour, excluding the evaluated ten minutes. | Warning |
 | TLS certificate expiry | Less than 21 days until expiry, including certificates whose expiry has already passed, grouped by Certificate namespace and name. | Warning |
@@ -177,6 +177,12 @@ combining statuses and controller replicas. A sampled route with no 5xx
 series has zero observed errors. A route with unchanged, covered counters
 has zero observed requests. Missing or incomplete counter samples leave the
 result unknown.
+
+The rule reads ingress-nginx and Traefik, whichever reports. For Traefik the
+`ingress` label holds the service name (for example `caritas-userservice-8080`)
+or `entrypoint websecure`, and `namespace` is the controller's own namespace.
+Traefik counts a backend without pods (503) and a failed auth check (500) only on
+the entry point, so an alert for the entry point alone points to one of those.
 
 The authenticated data store receivers add a source marker and emit instance
 uptime metrics, including RabbitMQ nodes with no queues. Redis uses a successful
