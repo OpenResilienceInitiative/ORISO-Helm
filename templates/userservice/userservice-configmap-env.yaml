@@ -94,6 +94,8 @@ data:
   KEYCLOAKAPI_LOGOUT: {{ .Values.global.keycloak.authServerUrl }}{{ .Values.global.keycloak.openidConnectUrl }}{{ .Values.global.keycloak.logoutSuffix }}
   IDENTITY_OTP_URL: {{ .Values.global.keycloak.authServerUrl }}{{ .Values.global.keycloak.otpUrl }}
   KEYCLOAK_AUTH_SERVER_URL: {{ .Values.global.keycloak.authServerUrl }}
+  # Admin API only, in-cluster, so global.keycloak.privateAdministration cannot cut it off (UserService#2005).
+  KEYCLOAK_INTERNAL_ADMIN_URL: {{ include "oriso.keycloakAdminUrl" . | quote }}
   KEYCLOAK_REALM: {{ .Values.global.keycloak.realm }}
   KEYCLOAK_PRINCIPAL_ATTRIBUTE: {{ .Values.global.keycloak.principalAttribute }}
   KEYCLOAK_CORS: "false"
