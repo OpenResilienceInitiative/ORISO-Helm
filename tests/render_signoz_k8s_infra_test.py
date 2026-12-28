@@ -256,7 +256,32 @@ def main() -> None:
     assert log_pipeline["processors"].index("transform/oriso_log_privacy") < (
         log_pipeline["processors"].index("batch")
     )
-    assert log_pipeline["exporters"] == ["otlphttp"]
+    # The only extra consumer is the level counter (Docs#334), never a second sink.
+    assert log_pipeline["exporters"] == ["otlphttp", "count/oriso_logs"]
+    counter = agent_config["connectors"]["count/oriso_logs"]
+    assert set(counter) == {"logs"}
+    assert set(counter["logs"]) == {"oriso.log.records"}
+    assert [item["key"] for item in counter["logs"]["oriso.log.records"]["attributes"]] == [
+        "log.level"
+    ]
+    assert agent_config["service"]["pipelines"]["metrics/oriso_logs"] == {
+        "exporters": ["otlphttp"],
+        "processors": ["batch"],
+        "receivers": ["count/oriso_logs"],
+    }
+    # Levels are read from the text before it is suppressed, never after.
+    reads_body = [
+        index
+        for index, statement in enumerate(log_statements)
+        if "ExtractPatterns(log.body" in statement
+    ]
+    assert reads_body and max(reads_body) < body_suppression[0]
+    assert all("merge_maps(log.cache," in log_statements[index] for index in reads_body)
+    assert all(
+        statement.startswith(("set(log.cache", "merge_maps(log.cache", "set(log.severity_text",
+                              "set(log.severity_number", 'set(log.attributes["log.level"]'))
+        for statement in log_statements[min(reads_body) - 2 : body_suppression[0]]
+    )
 
     metrics_pipeline = agent_config["service"]["pipelines"]["metrics"]
     assert {"hostmetrics", "kubeletstats"} <= set(metrics_pipeline["receivers"])
