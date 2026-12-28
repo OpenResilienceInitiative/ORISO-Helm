@@ -16,9 +16,13 @@ MASTER_TOKENS = ["/auth/realms/" + realm + TOKEN_SUFFIX
 
 
 def check_default():
-    for overlays in ((), ("values-dev.yaml",), ("values-prod.yaml",)):
+    for overlays in ((), ("values-prod.yaml",)):
         docs = by_key(render(*overlays))
         assert ("Ingress", NAME) not in docs
+    # Dev opts in (Helm#778); operators use kcadm in the Keycloak pod.
+    assert ("Ingress", NAME) in by_key(render("values-dev.yaml"))
+    # The live Dev edge is Traefik, which values-dev.yaml does not switch on.
+    assert ("IngressRoute", NAME + "-traefik") in by_key(render("values-dev.yaml", helm_args=ON))
     docs = by_key(render(helm_args=ON))
     assert ("IngressRoute", NAME + "-traefik") not in docs
     assert FLAG in render_fails("--set-string", FLAG + "=false")
