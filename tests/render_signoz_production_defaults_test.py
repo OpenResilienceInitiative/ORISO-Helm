@@ -270,7 +270,7 @@ class SigNozExposureDefaults(unittest.TestCase):
         self.assertEqual(find(docs, "Deployment", COLLECTOR)["spec"]["replicas"], 1)
         # The dedicated ingest and the TLS alias have separate Dev contracts.
         optional = {E2E_INGRESS, "signoz-oriso-org-redirect"}
-        self.assertEqual(set(signoz_ingresses(docs)) - optional, {UI_INGRESS, RUM_INGRESS})
+        self.assertEqual(set(signoz_ingresses(docs)) - optional, {UI_INGRESS, REDIRECT_INGRESS, RUM_INGRESS})
 
     def test_predev_keeps_ui_private_even_with_inherited_public_settings(self):
         with NamedTemporaryFile(mode="w", suffix=".yaml", encoding="utf-8") as inherited:
