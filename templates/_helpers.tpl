@@ -945,6 +945,24 @@ Usage: include "oriso.positiveInteger" (dict "name" "matrix.example" "value" .Va
 {{- $scanner -}}
 {{- end -}}
 
+{{/*
+Fetch current ClamAV signatures before clamd starts. /init-unprivileged runs
+freshclam and clamd side by side: clamd loads the image's old database while the
+update lands, misses the notification and keeps the old signatures until the
+next daily update (ORISO-Helm#785). Without egress the stored database is used.
+*/}}
+{{- define "oriso.clamavCommand" -}}
+- /bin/sh
+- -ec
+- |-
+  if [ "${CLAMAV_NO_FRESHCLAMD:-false}" != "true" ]; then
+    printf '%s\n' 'DatabaseMirror database.clamav.net' 'TestDatabases no' > /tmp/freshclam-start.conf
+    timeout 60 freshclam --stdout --config-file=/tmp/freshclam-start.conf ||
+      echo "WARNING: signature update failed, starting with the stored signatures"
+  fi
+  exec /init-unprivileged
+{{- end -}}
+
 {{- define "oriso.uploadScannerConfig" -}}
 {{- $address := .Values.userService.uploadScanner.bindAddress -}}
 {{- if or (not (kindIs "string" $address)) (ne $address "127.0.0.1") -}}

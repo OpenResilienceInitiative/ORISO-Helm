@@ -129,9 +129,15 @@ def assert_clamav_runs_unprivileged(deployment: dict) -> None:
     # the sidecar in CrashLoopBackOff and every download failing closed.
     containers = deployment["spec"]["template"]["spec"]["containers"]
     clamav = next(container for container in containers if container["name"] == "clamav")
-    assert clamav["command"] == ["/init-unprivileged"], (
+    shell, flags, script = clamav["command"]
+    assert (shell, flags) == ("/bin/sh", "-ec")
+    assert script.endswith("exec /init-unprivileged"), (
         "clamav must boot via /init-unprivileged, its default /init requires root"
     )
+    # clamd misses an update that lands while it loads, so the update must
+    # finish first, within a time limit and without blocking the start (#785).
+    update = script.index("timeout 60 freshclam ")
+    assert update < script.index("||", update) < script.index("exec /init-unprivileged")
     assert clamav["securityContext"]["runAsUser"] == 100
     assert clamav["securityContext"]["runAsGroup"] == 101
     # The signature DB is baked into the image at /var/lib/clamav; a volume
