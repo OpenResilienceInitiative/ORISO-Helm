@@ -10,11 +10,10 @@
 
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from render_signoz_dev_observability_test import CHART_DIR, render  # noqa: E402
+from render_signoz_dev_observability_test import render  # noqa: E402
 
 NAME = "traefik-compress-matrix-json"
 TRAEFIK = ("--set", "traefik.enabled=true")
@@ -63,20 +62,12 @@ def check_on(docs):
 
 
 def check_needs_body_limit():
-    command = [
-        "helm", "template", "caritas", CHART_DIR, "--namespace", "caritas",
-        "-f", os.path.join(CHART_DIR, "values.yaml.default"),
-        "-f", os.path.join(CHART_DIR, "tests/fixtures/values-render-domain.yaml"),
-        "-f", os.path.join(CHART_DIR, "secrets.yaml.default"),
-        "-f", os.path.join(CHART_DIR, "tests/fixtures/render-required-secrets.yaml"),
-        "--set-string", "global.secrets.redisdefaultPass=test-redis-password",
-        "--set-string", "userService.smtpUser=smtp-test-user",
-        "--set-string", "userService.smtpPassword=smtp-test-password",
-        "--set-string", "global.emailLegalOrganisationName=ORISO",
-        *ON, "--set-string", "matrix.maxUploadSize=0",
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    assert result.returncode != 0 and "GET-only middlewares need a body limit" in result.stderr, result.stderr[-400:]
+    try:
+        render(helm_args=(*ON, "--set-string", "matrix.maxUploadSize=0"))
+    except AssertionError as error:
+        assert "GET-only middlewares need a body limit" in str(error), error
+    else:
+        raise AssertionError("render succeeded without a body limit")
 
 
 def main():
