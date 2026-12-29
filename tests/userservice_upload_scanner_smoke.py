@@ -43,7 +43,8 @@ def test_local_upload_scanner():
     init, = spec["initContainers"]
     scanner = spec["containers"][1]
     name = "oriso-upload-scan-" + uuid.uuid4().hex
-    with tempfile.TemporaryDirectory() as folder:
+    # freshclam leaves a private folder that only the container user can delete.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         root = Path(folder)
         db = root / "db"
         db.mkdir()
