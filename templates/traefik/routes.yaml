@@ -40,9 +40,13 @@ caseInsensitive (for rate-limited and blocked paths, as nginx matched them).
 
 {{- /* matrix-client-ingress: server discovery always comes from Synapse's discovery listener (no static snippet).
        The rest of /_synapse (admin API and others) is refused at the edge like the nginx guard; /_synapse/client is longer and wins. */}}
+{{- /* Frontend#3159: Synapse sends its JSON uncompressed (compress: false). Only GET and HEAD
+       answers are compressed: Matrix returns tokens only to POST requests (login, register,
+       refresh), so no compressed body pairs a secret with text a client controls (BREACH). */}}
+{{- $matrixGet := ternary (list "traefik-compress-matrix-json") list (eq (include "oriso.matrix.compressClientJson" .) "true") }}
 {{- $groups = append $groups (dict "name" "matrix-client-ingress" "routes" (list
-  (dict "kind" "prefix" "path" "/_matrix" "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts") "bodyLimit" $matrixBody)
-  (dict "kind" "prefix" "path" "/_synapse/client" "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts") "bodyLimit" $matrixBody)
+  (dict "kind" "prefix" "path" "/_matrix" "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts") "getMiddlewares" $matrixGet "bodyLimit" $matrixBody)
+  (dict "kind" "prefix" "path" "/_synapse/client" "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts") "getMiddlewares" $matrixGet "bodyLimit" $matrixBody)
   (dict "kind" "regex" "path" "/_synapse/" "caseInsensitive" true "service" "matrix-synapse" "port" 8008 "middlewares" (list "traefik-hsts" "traefik-deny-all") "bodyLimit" "0")
   (dict "kind" "exact" "path" "/.well-known/matrix/server" "service" "matrix-synapse" "port" "discovery" "middlewares" (list "traefik-hsts") "bodyLimit" $matrixBody))) }}
 
@@ -194,7 +198,7 @@ spec:
   {{- $match = printf "%s && %s" $match . }}
   {{- end }}
   {{- $priority := add (include "oriso.traefik.priority" (dict "path" $path "exact" (eq $route.kind "exact"))) ($route.priorityBoost | default 0) }}
-  {{- include "oriso.traefik.route" (dict "root" $root "match" $match "priority" $priority "service" $route.service "port" $route.port "middlewares" $route.middlewares "bodyLimit" ($route.bodyLimit | default "") "accessLogs" (get $route "accessLogs")) | indent 2 }}
+  {{- include "oriso.traefik.route" (dict "root" $root "match" $match "priority" $priority "service" $route.service "port" $route.port "middlewares" $route.middlewares "getMiddlewares" (get $route "getMiddlewares") "bodyLimit" ($route.bodyLimit | default "") "accessLogs" (get $route "accessLogs")) | indent 2 }}
   {{- end }}
   tls:
     secretName: {{ include "oriso.traefik.tlsSecret" $root }}
