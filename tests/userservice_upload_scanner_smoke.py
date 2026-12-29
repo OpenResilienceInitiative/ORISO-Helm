@@ -60,7 +60,8 @@ def test_local_upload_scanner():
                    "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777",
                    "--tmpfs", "/var/log/clamav:rw,nosuid,nodev,size=32m,mode=1777",
                    "-v", f"{db}:/var/lib/clamav", "-v", f"{config}:/etc/clamav/clamd.conf:ro",
-                   "-e", "CLAMAV_NO_FRESHCLAMD=true", scanner["image"],
+                   # No network: this also proves the start after a failed update.
+                   scanner["image"],
                    *scanner["command"][1:])
             docker("exec", name, "clamdscan", "--ping=120:1", timeout=150)
             docker("exec", name, *scanner["livenessProbe"]["exec"]["command"])

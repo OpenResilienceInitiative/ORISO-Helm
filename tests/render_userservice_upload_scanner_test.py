@@ -59,8 +59,8 @@ class UploadScannerTest(unittest.TestCase):
         self.assertEqual(init["name"], "upload-clamd-seed")
         self.assertEqual(init["image"], scanner["image"])
         self.assertRegex(scanner["image"], r"^docker\.io/clamav/clamav@sha256:[0-9a-f]{64}$")
-        self.assertEqual(scanner["command"][:2], ["/bin/sh", "-ec"])
-        self.assertTrue(scanner["command"][2].endswith("exec /init-unprivileged"))
+        self.assertEqual(scanner["command"][:-1], ["/sbin/tini", "--", "/bin/sh", "-ec"])
+        self.assertTrue(scanner["command"][-1].endswith("exec /init-unprivileged"))
         media = self.dev["Deployment", "media-scanner"]["spec"]["template"]["spec"]["containers"]
         self.assertEqual(scanner["command"],
                          next(c for c in media if c["name"] == "clamav")["command"])

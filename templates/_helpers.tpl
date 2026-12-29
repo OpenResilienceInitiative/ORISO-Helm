@@ -950,8 +950,11 @@ Fetch current ClamAV signatures before clamd starts. /init-unprivileged runs
 freshclam and clamd side by side: clamd loads the image's old database while the
 update lands, misses the notification and keeps the old signatures until the
 next daily update (ORISO-Helm#785). Without egress the stored database is used.
+tini passes a stop signal on during the update; a shell as PID 1 ignores it.
 */}}
 {{- define "oriso.clamavCommand" -}}
+- /sbin/tini
+- --
 - /bin/sh
 - -ec
 - |-

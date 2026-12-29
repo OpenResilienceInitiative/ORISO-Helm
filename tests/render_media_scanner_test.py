@@ -129,8 +129,8 @@ def assert_clamav_runs_unprivileged(deployment: dict) -> None:
     # the sidecar in CrashLoopBackOff and every download failing closed.
     containers = deployment["spec"]["template"]["spec"]["containers"]
     clamav = next(container for container in containers if container["name"] == "clamav")
-    shell, flags, script = clamav["command"]
-    assert (shell, flags) == ("/bin/sh", "-ec")
+    *launcher, script = clamav["command"]
+    assert launcher == ["/sbin/tini", "--", "/bin/sh", "-ec"]
     assert script.endswith("exec /init-unprivileged"), (
         "clamav must boot via /init-unprivileged, its default /init requires root"
     )
