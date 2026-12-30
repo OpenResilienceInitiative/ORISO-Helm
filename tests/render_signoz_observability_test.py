@@ -326,8 +326,8 @@ def main() -> None:
     assert "signoz_observability.py" in config["data"]
     catalog = yaml.safe_load(config["data"]["observability-catalog.json"])
     assert len(catalog["dashboards"]) == 3
-    assert len(catalog["alerts"]) == 6
-    assert len(catalog["platformAlerts"]) == 16
+    assert len(catalog["alerts"]) == 7
+    assert len(catalog["platformAlerts"]) == 17
 
     annotations = job["metadata"]["annotations"]
     assert "post-install" in annotations["helm.sh/hook"]
@@ -494,6 +494,9 @@ def main() -> None:
     assert (dev_managed.get("apiKeySecret") or {}).get("name") == API_KEY_SECRET, (
         "values-dev.yaml"
     )
+    assert dev_managed.get("browserVitalsCheck") == {
+        "enabled": True, "apiKeySecretName": BROWSER_READER_SECRET, "windowMinutes": 1440,
+    }, "values-dev.yaml"
     for overlay in (
         "values.yaml.default",
         "values-pre-dev.yaml",

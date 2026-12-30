@@ -34,6 +34,49 @@ path is added. See "Two check paths".
 | `ConfigMap/media-scanner-ai-config` | scanner config, AI scan script, `ai-check.py`, `verdict-server.py` |
 | `Ingress/media-scanner-ai-ingress` | `/_media_ai/...` → AI scanner and verdict sidecar, prefix rewritten away |
 
+## Dev intake scanner for UserService
+
+The Dev overlay also sets `userService.uploadScanner.enabled`. This adds a
+separate ClamAV process beside each UserService replica. It checks counsellor
+pictures and, with the matching UserService build, files sent through the
+legacy multipart endpoint before storage. The existing Matrix download gate
+remains independent. The sidecar never receives encryption keys from the
+browser. It cannot inspect the content of a direct encrypted Matrix upload.
+
+The chart default, Pre-Dev and production keep this sidecar off. For Dev,
+check the **actual** values supplied to the release. The cluster may have a
+separate values file. Account for the extra scanner on every replica plus the
+temporary rolling-update replica. Budget 1 GiB requested and 3 GiB maximum
+per scanner, 1 GiB ephemeral space for signatures, 32 MiB for update logs
+and 256 MiB of memory-backed temporary storage. The Dev download scanner's
+memory ceiling also rises to 3 GiB. Observe memory and signature freshness
+across a real update before expanding the rollout.
+
+1. Confirm room for the surge, image access, the restricted execution context
+   and outbound signature updates. Use the already pinned ClamAV image for
+   both the seed step and the scanner. No new application secret is needed.
+2. Roll out the sidecar **before** the matching UserService change. It listens
+   only on the replica's loopback interface. The local service port, timeout
+   and opt-in are injected into the app. No port is published. The scanner
+   starts with a copy of the bundled signatures, then freshclam updates them.
+3. Check that the normal app remains ready during warm-up. Only scan-dependent
+   requests should report that scanning is unavailable. Confirm the scanner
+   is answering and signatures are current before accepting uploads.
+4. Test a synthetic picture and an allowed attachment. Verify the approved
+   benign scanner fixture and outage cases in an isolated test stack. A
+   blocked scan must not create a message or stored file via UserService.
+5. For rollback, keep both scan gates available. Disabling the sidecar removes
+   the local scanner, its volumes and environment settings. The new server
+   then refuses affected uploads until a healthy scanner is restored. Never
+   route rejected requests to an unchecked path.
+
+Run `python3 tests/render_userservice_upload_scanner_test.py` for overlay
+checks. With the pinned image already available, run
+`python3 tests/userservice_upload_scanner_smoke.py` for the offline Docker
+check. It disables updates only in the isolated container and checks the
+actual loopback listener with a PDF, DOCX and the standard harmless scanner
+test file. It cannot confirm live signature updates or Dev capacity.
+
 ## The fail-closed contract
 
 The scan script exits non-zero for every outcome that is not a clean file, and
@@ -252,17 +295,19 @@ container.
 ## Signature updates
 
 The ClamAV image carries the signature database it was built with (the
-pinned 1.5.4 digest: `daily` from August 2026). On start, `/init-unprivileged`
-launches `freshclam` as a daemon against `database.clamav.net` with
+pinned 1.5.4 digest: `daily` from August 2026). On start, both scanners first
+run `freshclam` once against `database.clamav.net` (at most 60 seconds) and only
+then start clamd, so a restarted pod scans with current signatures when egress
+works. After that, `/init-unprivileged` keeps `freshclam` running with
 `FRESHCLAM_CHECKS` (image default: 1 check a day; the chart does not change it)
-and clamd reloads after each update. The first check runs at start, so a
-restarted pod is current within minutes when egress works.
+and clamd reloads after each update.
 
 - **Egress:** the pod needs outbound HTTPS to `database.clamav.net`. Without it
   clamd still starts and scans, but only with the baked-in signatures, which
   get older with every day. Check after a rollout:
-  `kubectl -n <namespace> logs deploy/media-scanner -c clamav | grep -i -E "freshclam|daily"`
-  should show a recent `daily` version, not only the build date.
+  `kubectl -n <namespace> exec deploy/media-scanner -c clamav -- clamdscan --version`
+  (and `deploy/userservice -c upload-clamd`) shows the signatures clamd has
+  loaded. The date should be recent. The log only shows what was downloaded.
 - **Image bumps:** also bump the `clamav/clamav` digest at least once a month
   (new engine, fresher baked-in database). Every bump runs through the EICAR
   proof below in CI before it can merge.

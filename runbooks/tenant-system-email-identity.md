@@ -15,8 +15,10 @@ OWN-server delivery remains unavailable until the operator sets both pins.
 ## Before enabling OWN-server delivery
 
 1. Identify the exact technical account that UserService uses for its
-   `IDENTITY_TECHNICAL_USER_USERNAME` login in this environment. In the
-   Keycloak Admin Console, read that user's ID from the existing realm. Do
+   `IDENTITY_TECHNICAL_USER_USERNAME` login in this environment. In a
+   `kcadm` session (runbooks/keycloak-break-glass.md), read that user's ID from
+   the existing realm with `kc get users -r <realm> -q exact=true
+   -q username=<name> --fields id`. Do
    not copy the sample ID in `realm.json`: an existing realm may have a
    different ID.
 2. Confirm the access token returned to that account has the same `sub`,

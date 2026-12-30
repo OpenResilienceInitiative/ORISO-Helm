@@ -291,6 +291,10 @@ matrix:
     enabled: true
     requestsPerMinute: 6
     burstMultiplier: 2
+  # Traefik compresses the JSON Synapse answers to GET and HEAD requests (Frontend#3159).
+  # Synapse itself sends uncompressed (compress: false). Traefik only; NGINX is unchanged.
+  compressClientJson:
+    enabled: false
   # Enable only with the paired UserService v2 context consumer deployed.
   # Provision a dedicated credential out of band; never put its value here.
   groupPolicy:
@@ -684,6 +688,10 @@ online-counseling-keycloak:
 
 # Agency service
 agencyService:
+  # For new Matrix accounts only. All readers and rollback images must
+  # understand the provisioning marker. Retain the existing encryption key.
+  # See runbooks/app-sessions-and-agency-identity.md.
+  matrixIdentityOnly: false
   replicas: 1
   image: "ghcr.io/openresilienceinitiative/oriso-agencyservice:dev"
   # Deletion-log outbox (OBP 2.1 #130). With task identities on, an AgencyService image older
@@ -795,6 +803,13 @@ addonService:
 
 # User service
 userService:
+  # UserService-local scanning for pictures and legacy multipart uploads (#672).
+  # Separate from the Matrix download scanner. See docs/media-scanner.md.
+  uploadScanner:
+    enabled: false
+    # Must match the private IPv4 loopback client used by UserService.
+    bindAddress: "127.0.0.1"
+    resources: {}
   # Chart default: `userservice` in oriso.resourceDefaults (templates/_helpers.tpl). Keys set here deep-merge over it
   # (e.g. only limits.memory); `{}` keeps the default.
   resources: {}
@@ -932,11 +947,6 @@ userService:
     readDays: 90
     absoluteDays: 365
 
-  # UserService#1115: finished case handover records are deleted this many days after creation;
-  # records that still drive a workflow stay. 0 or less switches the job off. Ships OFF (0) until
-  # the data protection officer approves the period; the DSFA proposal is 365 (12 months).
-  caseHandoverRetentionDays: 0
-
   # 2FA / OTP login posture — enabled by default.
   otpAllowedForUsers: "true"
   otpAllowedForConsultants: "true"
@@ -980,6 +990,11 @@ userService:
 
 # Frontend
 frontend:
+  # Opt in only with a compatible App image and a dedicated TLS store.
+  # See runbooks/app-sessions-and-agency-identity.md. No URL belongs here.
+  appSession:
+    mode: "off"
+    existingSecret: ""
   # Mount a crawler exclusion file only on explicitly selected test deployments.
   disallowCrawlers: false
   replicas: 1
@@ -992,7 +1007,8 @@ nginxController:
   # Switch only after migrating the routes. See docs/ingress-snippet-shutdown.md.
   disableSnippetAnnotations: false
   enabled: true
-  # Enable after the serving controller accepts Permissions-Policy and uses 429 for rate limits.
+  # Enable after the serving controller accepts Permissions-Policy and Referrer-Policy
+  # (global-allowed-response-headers) and uses 429 for rate limits.
   useStandardRoutePolicies: false
   # Two replicas, spread over nodes, with a PodDisruptionBudget (ORISO-Helm#544).
   replicas: 2

@@ -32,7 +32,7 @@ DEPLOYMENT_IDENTITY_SLUG = "deployment-identity-mismatch"
 NODE_NOT_READY_SLUG = "platform-node-not-ready"
 HEARTBEAT_SLUG = "signoz-heartbeat"
 PLATFORM_SCOPE = ("deployment.environment", "k8s.cluster.name")
-CRITICAL_DEPLOYMENTS = "ingress-nginx-controller|ip-anonymizer|keycloak|userservice|matrix-synapse|frontend"
+CRITICAL_DEPLOYMENTS = "ingress-nginx-controller|traefik|ip-anonymizer|keycloak|userservice|matrix-synapse|frontend"
 DATASTORE_RECEIVER_SCOPE = ',"oriso.signal.source"="datastore-receiver","k8s.namespace.name"="caritas"'
 # Rules declare the exported signals and the only labels carried to Slack.
 PLATFORM_SIGNALS = {
@@ -59,6 +59,13 @@ PLATFORM_SIGNALS = {
         "metrics": ("k8s.container.status.reason",),
         "match": ',"k8s.container.status.reason"="CrashLoopBackOff"',
     },
+    "platform-job-failed": {
+        "kind": "job", "fields": ("k8s.namespace.name", "k8s.job.name"),
+        "metrics": (
+            "k8s.job.failed_pods", "k8s.job.active_pods",
+            "k8s.job.successful_pods", "k8s.job.desired_successful_pods",
+        ),
+    },
     "platform-pvc-capacity": {
         "kind": "pvc", "fields": ("k8s.namespace.name", "k8s.persistentvolumeclaim.name"),
         "metrics": ("k8s.volume.available", "k8s.volume.capacity"),
@@ -75,8 +82,10 @@ PLATFORM_SIGNALS = {
     },
     "platform-ingress-5xx": {
         "kind": "ingress", "fields": ("namespace", "ingress"),
-        "metrics": ("nginx_ingress_controller_requests",),
-        "match": ',"service.name"="ingress-nginx","namespace"!="","ingress"!="","status"=~"[1-5][0-9]{2}"',
+        "metrics": (
+            "nginx_ingress_controller_requests", "traefik_service_requests_total",
+            "traefik_entrypoint_requests_total",
+        ),
     },
     "platform-container-restarts": {
         "kind": "restarts", "fields": ("k8s.namespace.name", "k8s.pod.name", "k8s.container.name"),
@@ -159,6 +168,7 @@ REQUIRED_ALERT_SLUGS = {
     "unencrypted-room",
     "clickhouse-capacity",
     "collector-staleness",
+    "error-log-burst",
 }
 AGENT_CHANNEL = "oriso-alerts-agents"
 FORWARD_RULE = "oriso_forward_rule"
@@ -174,6 +184,7 @@ ALLOWED_GROUPS = {
     "k8s.namespace.name",
     "k8s.node.name",
     "k8s.pod.name",
+    "log.level",
     "operation",
     "outcome",
     "resource",
@@ -456,8 +467,36 @@ def _storage_pressure(selectors: tuple[str, ...], grouping: str, limits: tuple[i
     return f"max by ({grouping}) (({severity}) and ({valid})) and ({covered} == {reported})"
 
 
+def _ingress_query(metrics: tuple[str, ...], scope: str, grouping: str, *, guarded: bool) -> str:
+    nginx, service, entrypoint = metrics
+    any_status = '=~"[1-5][0-9]{2}"'
+    traefik = f'{scope},"service.name"="traefik","k8s_namespace_name"!="","code"{any_status}'
+
+    def result(selector: str, labels: str) -> str:
+        if guarded:
+            return _ingress_error_rate(selector, labels)
+        return f"max by ({labels}) (present_over_time({selector}[5m]))"
+
+    def named(selector: str, source: str, pattern: str, name: str) -> str:
+        scope_labels = ", ".join(json.dumps(label) for label in (*PLATFORM_SCOPE, "k8s_namespace_name", source))
+        renamed = f'label_replace({result(selector, scope_labels)}, "ingress", "{name}", "{source}", "{pattern}")'
+        renamed = f'label_replace({renamed}, "namespace", "$1", "k8s_namespace_name", "(.+)")'
+        return f"max by ({grouping}) ({renamed})"
+
+    return " or ".join((
+        result(
+            f'{{"{nginx}",{scope},"service.name"="ingress-nginx","namespace"!="","ingress"!="","status"{any_status}}}',
+            grouping,
+        ),
+        named(f'{{"{service}",{traefik},"service"!="","service"!~".+@internal"}}', "service", "([^@]+).*", "$1"),
+        # Traefik counts a backend without pods (503) and a failed auth check (500)
+        # only on the entry point, never on the service.
+        named(f'{{"{entrypoint}",{traefik},"entrypoint"=~"web|websecure"}}', "entrypoint", "(.+)", "entrypoint $1"),
+    ))
+
+
 def _ingress_error_rate(selector: str, grouping: str) -> str:
-    error_selector = selector.replace('"status"=~"[1-5][0-9]{2}"', '"status"=~"5[0-9]{2}"')
+    error_selector = selector.replace('=~"[1-5][0-9]{2}"', '=~"5[0-9]{2}"')
     total = f"sum by ({grouping}) (increase({selector}[5m]))"
     errors = f"sum by ({grouping}) (increase({error_selector}[5m]))"
     recent = f"present_over_time({selector}[90s])"
@@ -584,6 +623,31 @@ def _crashloop_query(selector: str, scope: str, grouping: str, *, guarded: bool)
     return f"max by ({grouping}) ({violation}) and (count by ({grouping}) ({fresh}) == 1)"
 
 
+def _job_failure(selectors: tuple[str, ...], grouping: str, *, guarded: bool) -> str:
+    # Collector labels change when its pod moves; the Job UID does not.
+    identity = grouping + ', "k8s.job.uid"'
+
+    def latest(selector: str, offset: str, window: str = "1h") -> str:
+        # The lookback keeps a Job that its history limit or TTL already removed.
+        return f"max by ({identity}) (last_over_time({selector}[{window}] offset {offset}))"
+
+    def failed_at(offset: str, window: str = "1h") -> str:
+        failed, active, succeeded, desired = (latest(item, offset, window) for item in selectors)
+        return f"(({failed} > bool 0) * ({active} == bool 0) * ({succeeded} < bool {desired}))"
+
+    if guarded:
+        # Two minutes without an active pod separates a failed Job from a retry pause.
+        failing = " * ".join(failed_at(offset) for offset in ("0s", "1m", "2m"))
+        # Kubernetes keeps failed Jobs for weeks. Report each failure for one hour only.
+        reported = f"({failed_at('1h', '2h')} == 1)"
+        state = f"(({failing}) unless {reported}) or (0 * ({failing}))"
+    else:
+        state = f"{latest(selectors[0], '0s')} and {latest(selectors[0], '2m')}"
+    # Runs of one CronJob share its name, without the schedule number.
+    named = f'label_replace({state}, "k8s.job.name", "$1", "k8s.job.name", "(.+)-[0-9]{{8,}}")'
+    return f"max by ({grouping}) ({named})"
+
+
 def _platform_query(
     slug: str, environment: str, cluster_name: str, *, guarded: bool,
 ) -> dict[str, Any]:
@@ -605,18 +669,20 @@ def _platform_query(
         expression = _datastore_reachability(selectors[0], collector, grouping, guarded=guarded, redis=kind == "redis")
     elif kind == "restarts":
         expression = _restart_increase(selectors[0], grouping, guarded=guarded)
+    elif kind == "ingress":
+        expression = _ingress_query(signal["metrics"], scope, grouping, guarded=guarded)
     elif kind == "keycloak-login":
         expression = _keycloak_login_spike(*selectors, grouping, guarded=guarded)
     elif kind == "crashloop":
         expression = _crashloop_query(selectors[0], scope, grouping, guarded=guarded)
+    elif kind == "job":
+        expression = _job_failure(selectors, grouping, guarded=guarded)
     elif not guarded:
         population = " or ".join(f"present_over_time({selector}[5m])" for selector in selectors)
         expression = f"max by ({grouping}) ({population})"
     elif kind in {"pvc", "disk"}:
         limits = (75, 85, 95) if kind == "pvc" else (85,)
         expression = _storage_pressure(selectors, grouping, limits)
-    elif kind == "ingress":
-        expression = _ingress_error_rate(selectors[0], grouping)
     elif kind == "certificate":
         scrape = '{"up",' + scope + ',"service.name"="cert-manager","service.instance.id"!=""}'
         expression = _certificate_expiry(selectors[0], scrape, grouping)
@@ -2076,7 +2142,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--agent-forwarding",
         action="store_true",
         default=os.environ.get("ORISO_AGENT_FORWARDING", "false").lower() == "true",
-        help="Add the existing agent webhook to the six core catalog alerts on Dev",
+        help="Add the existing agent webhook to the seven core catalog alerts on Dev",
     )
     parser.add_argument(
         "--conformance",

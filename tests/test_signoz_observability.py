@@ -139,6 +139,20 @@ class AssetContractTest(unittest.TestCase):
                 self.assertEqual(rule["labels"]["severity"], "critical")
                 self.assertEqual(rule["condition"]["thresholds"]["spec"][0]["target"], 0)
 
+    def test_ingress_errors_cover_nginx_and_traefik(self) -> None:
+        for guarded in (False, True):
+            with self.subTest(guarded=guarded):
+                query = MODULE._platform_query("platform-ingress-5xx", "dev", "oriso-dev", guarded=guarded)["query"]
+                for metric in ("nginx_ingress_controller_requests", "traefik_service_requests_total",
+                               "traefik_entrypoint_requests_total"):
+                    selector = f'{{"{metric}","deployment.environment"="dev","k8s.cluster.name"="oriso-dev",'
+                    self.assertIn(selector, query)
+                # Traefik counts missing pods and failed auth checks only here.
+                self.assertIn('"entrypoint"=~"web|websecure"', query)
+                self.assertIn('"service"!~".+@internal"', query)
+        self.assertEqual(query.count('"code"=~"5[0-9]{2}"'), 2)
+        self.assertEqual(query.count('"status"=~"5[0-9]{2}"'), 1)
+
     def test_keycloak_failure_spike_uses_scoped_scrapes_and_disjoint_baseline(self) -> None:
         slug = "platform-keycloak-login-failures"
         _, alerts = MODULE.load_assets(ASSETS, platform_alerts=True)
@@ -172,6 +186,24 @@ class AssetContractTest(unittest.TestCase):
                 for check in status_checks:
                     self.assertIn(f"{check} unless on ({pod})", query)
 
+    def test_job_failure_ignores_retries_and_old_failed_jobs(self) -> None:
+        slug = "platform-job-failed"
+        _, alerts = MODULE.load_assets(ASSETS, platform_alerts=True)
+        rule = next(alert for alert in alerts if alert["_orisoSlug"] == slug)
+        self.assertEqual(rule["labels"]["severity"], "warning")
+        self.assertEqual(
+            rule["notificationSettings"]["groupBy"], ["environment", "k8s.namespace.name", "k8s.job.name"]
+        )
+        query = MODULE._platform_query(slug, "dev", "oriso-dev", guarded=True)["query"]
+        for metric in ("failed_pods", "active_pods", "successful_pods", "desired_successful_pods"):
+            for window in ("[1h] offset 0s", "[1h] offset 1m", "[1h] offset 2m", "[2h] offset 1h"):
+                self.assertIn(
+                    f'last_over_time({{"k8s.job.{metric}","deployment.environment"="dev",'
+                    f'"k8s.cluster.name"="oriso-dev"}}{window})', query,
+                )
+        self.assertIn(" unless ", query)
+        self.assertIn('"k8s.job.name", "$1", "k8s.job.name", "(.+)-[0-9]{8,}")', query)
+
     def test_certificate_expiry_uses_the_certificate_namespace_and_clock(self) -> None:
         slug = "platform-certificate-expiring"
         _, alerts = MODULE.load_assets(ASSETS, platform_alerts=True)
@@ -192,7 +224,7 @@ class AssetContractTest(unittest.TestCase):
                 "oriso-platform-health-pre-dev",
             },
         )
-        self.assertEqual(len(self.alerts), 6)
+        self.assertEqual(len(self.alerts), 7)
         encoded = json.dumps(
             {"dashboards": self.dashboards, "alerts": self.alerts},
             sort_keys=True,
@@ -562,7 +594,7 @@ class UpsertContractTest(unittest.TestCase):
             ]
         )
         self.assertEqual(created_paths.count("/api/v2/dashboards"), 3)
-        self.assertEqual(created_paths.count("/api/v2/rules"), 6)
+        self.assertEqual(created_paths.count("/api/v2/rules"), 7)
         rule_payloads = [
             payload
             for method, path, payload, _ in client.calls

@@ -224,11 +224,31 @@ in templates.
 camera=(self "{{ . }}"), microphone=(self "{{ . }}"), display-capture=(self "{{ . }}")
 {{- end -}}
 
+{{- /*
+Referrer-Policy of the app's own responses (ORISO-Frontend#1684). It matches the
+<meta name="referrer"> of the app page and replaces the weaker value the frontend
+container sends. Only the frontend routes carry it: Keycloak keeps its no-referrer.
+*/ -}}
+{{- define "oriso.ingress.appReferrerPolicy" -}}
+same-origin
+{{- end -}}
+
+{{- /*
+Response headers of an Ingress: Permissions-Policy for .origin and, when
+.referrerPolicy is set, Referrer-Policy. Standard mode references the ConfigMap
+.configMap, which must hold the same headers; snippet mode sets them inline.
+more_set_headers replaces a Referrer-Policy from the backend instead of adding a
+second one (custom-headers and Traefik replace it too).
+*/ -}}
 {{- define "oriso.ingress.permissionsPolicyAnnotation" -}}
 {{- if eq (include "oriso.ingress.standardRoutePolicies" .root) "true" -}}
 nginx.ingress.kubernetes.io/custom-headers: {{ printf "%s/%s" .root.Release.Namespace .configMap | quote }}
 {{- else -}}
-nginx.ingress.kubernetes.io/configuration-snippet: {{ printf "add_header Permissions-Policy '%s' always;" (include "oriso.ingress.permissionsPolicy" .origin) | quote }}
+{{- $snippet := printf "add_header Permissions-Policy '%s' always;" (include "oriso.ingress.permissionsPolicy" .origin) -}}
+{{- with .referrerPolicy -}}
+{{- $snippet = printf "%s\nmore_set_headers \"Referrer-Policy: %s\";" $snippet . -}}
+{{- end -}}
+nginx.ingress.kubernetes.io/configuration-snippet: {{ $snippet | quote }}
 {{- end -}}
 {{- end -}}
 
@@ -765,6 +785,12 @@ per class through jobResources.<class>.
 Plain YAML inside the define; kept in _helpers.tpl so every template that
 includes the helpers also has the defaults. */ -}}
 {{- define "oriso.resourceDefaults" }}
+uploadClamd:
+  requests: {cpu: 200m, memory: 1Gi}
+  limits: {cpu: "1", memory: 3Gi}
+uploadClamdSeed:
+  requests: {cpu: 50m, memory: 32Mi}
+  limits: {cpu: 500m, memory: 256Mi}
 # Container resource defaults for workloads templated in this chart (Helm #701).
 #
 # Every container renders these unless the operator overrides them. An
@@ -912,3 +938,54 @@ Usage: include "oriso.positiveInteger" (dict "name" "matrix.example" "value" .Va
 {{- end -}}
 {{- $setting -}}
 {{- end }}
+
+{{/* Local INSTREAM listener shared by UserService pictures and legacy multipart uploads. */}}
+{{- define "oriso.uploadScannerEnabled" -}}
+{{- $scanner := dig "uploadScanner" "enabled" false .Values.userService -}}
+{{- if not (kindIs "bool" $scanner) -}}
+{{- fail "userService.uploadScanner.enabled must be a boolean" -}}
+{{- end -}}
+{{- $scanner -}}
+{{- end -}}
+
+{{/*
+Fetch current ClamAV signatures before clamd starts. /init-unprivileged runs
+freshclam and clamd side by side: clamd loads the image's old database while the
+update lands, misses the notification and keeps the old signatures until the
+next daily update (ORISO-Helm#785). Without egress the stored database is used.
+tini passes a stop signal on during the update; a shell as PID 1 ignores it.
+*/}}
+{{- define "oriso.clamavCommand" -}}
+- /sbin/tini
+- --
+- /bin/sh
+- -ec
+- |-
+  if [ "${CLAMAV_NO_FRESHCLAMD:-false}" != "true" ]; then
+    printf '%s\n' 'DatabaseMirror database.clamav.net' 'TestDatabases no' > /tmp/freshclam-start.conf
+    timeout 60 freshclam --stdout --config-file=/tmp/freshclam-start.conf ||
+      echo "WARNING: signature update failed, starting with the stored signatures"
+  fi
+  exec /init-unprivileged
+{{- end -}}
+
+{{- define "oriso.uploadScannerConfig" -}}
+{{- $address := .Values.userService.uploadScanner.bindAddress -}}
+{{- if or (not (kindIs "string" $address)) (ne $address "127.0.0.1") -}}
+{{- fail "userService.uploadScanner.bindAddress must match the loopback client" -}}
+{{- end -}}
+User clamav
+LocalSocket /tmp/clamd.sock
+FixStaleSocket yes
+TCPAddr {{ $address }}
+TCPSocket 3310
+TemporaryDirectory /tmp
+StreamMaxLength 5M
+MaxFileSize 32M
+MaxScanSize 100M
+MaxThreads 4
+MaxQueue 8
+AlertExceedsMax yes
+AlertEncrypted yes
+ConcurrentDatabaseReload no
+{{- end -}}

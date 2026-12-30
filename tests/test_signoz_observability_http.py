@@ -305,7 +305,7 @@ class HttpFlowTest(unittest.TestCase):
             else:
                 self.assertEqual(routes, ["oriso-alerts-slack"])
         self.assertEqual(forwarded, MODULE.REQUIRED_ALERT_SLUGS)
-        self.assertEqual(self._counts(), (3, 7, 0, 0))
+        self.assertEqual(self._counts(), (3, 8, 0, 0))
 
         first = next(alert for alert in self.state.rules.values() if alert["labels"].get("oriso_forward_rule"))
         first["condition"]["thresholds"]["spec"][0]["channels"].append("unexpected-channel")
@@ -392,12 +392,12 @@ class HttpFlowTest(unittest.TestCase):
             code, printed = self._main("--mode", "provision")
             self.assertEqual(code, 0)
             self.assertIn("telemetry not checked", printed)
-        self.assertEqual(self._counts(), (3, 6, 0, 0))
+        self.assertEqual(self._counts(), (3, 7, 0, 0))
 
         code, printed = self._main("--mode", "check")
         self.assertEqual(code, 0)
         self.assertIn("environment separation for pre-dev", printed)
-        self.assertEqual(self._counts(), (3, 6, 0, 0))
+        self.assertEqual(self._counts(), (3, 7, 0, 0))
 
     def test_full_check_rejects_an_empty_panel_and_unusable_points(self) -> None:
         self._main("--mode", "provision")
@@ -628,7 +628,7 @@ class HttpFlowTest(unittest.TestCase):
         self.assertEqual(self._counts(), (0, 0, 0, 0))
 
         self._main(*provision)
-        self.assertEqual(self._counts(), (3, 6, 0, 0))
+        self.assertEqual(self._counts(), (3, 7, 0, 0))
         self.state.heartbeat_samples = True
         self._main(*provision, "--heartbeat")
         rule_id, heartbeat = next(
@@ -647,7 +647,7 @@ class HttpFlowTest(unittest.TestCase):
         self._main(*provision)
         self.assertTrue(self.state.rules[rule_id]["disabled"])
         self.assertEqual(self.state.queries, queries_before)
-        self.assertEqual(self._counts(), (3, 7, 0, 0))
+        self.assertEqual(self._counts(), (3, 8, 0, 0))
         self.assertEqual(self._main(*check)[0], 0)
 
     def test_heartbeat_never_uses_the_synthetic_test_rule_api(self) -> None:
@@ -666,13 +666,13 @@ class HttpFlowTest(unittest.TestCase):
             (rid, item) for rid, item in self.state.rules.items()
             if item["alert"] == "ORISO dev | Kubernetes node is not ready"
         )
-        self.assertEqual(self._counts(), (3, 6 + len(MODULE.PLATFORM_SIGNALS), 0, 0))
+        self.assertEqual(self._counts(), (3, 7 + len(MODULE.PLATFORM_SIGNALS), 0, 0))
         self.assertFalse(saved["disabled"])
 
         self.state.covered_platform_nodes = {}
         queries_before = self.state.queries
         self._main(*config)
-        self.assertEqual(self._counts(), (3, 6 + len(MODULE.PLATFORM_SIGNALS), 0, 0))
+        self.assertEqual(self._counts(), (3, 7 + len(MODULE.PLATFORM_SIGNALS), 0, 0))
         self.assertTrue(self.state.rules[rule_id]["disabled"])
         disabled = [item for item in self.state.rules.values() if item["disabled"]]
         self.assertEqual(len(disabled), len(MODULE.PLATFORM_SIGNALS))
@@ -681,7 +681,7 @@ class HttpFlowTest(unittest.TestCase):
         self.state.covered_platform_nodes = {"node-a": 0, "node-b": 1}
         self._main(*config, "--platform-alerts")
         self.assertFalse(self.state.rules[rule_id]["disabled"])
-        self.assertEqual(self._counts(), (3, 6 + len(MODULE.PLATFORM_SIGNALS), 0, 0))
+        self.assertEqual(self._counts(), (3, 7 + len(MODULE.PLATFORM_SIGNALS), 0, 0))
 
     def test_platform_activation_rejects_datastore_outage_before_writes(self) -> None:
         self.state.unreachable_datastore = True
@@ -912,7 +912,7 @@ class HttpFlowTest(unittest.TestCase):
         code, printed = self._main("--mode", "check", "--e2e-dashboards")
         self.assertEqual(code, 0)
         self.assertIn("environment separation for pre-dev", printed)
-        self.assertEqual(self._counts(), (5, 6, 0, 0))
+        self.assertEqual(self._counts(), (5, 7, 0, 0))
 
         self.state.query_results["oriso.live_chat.queue.visibility"] = [{"queryName": "A", "aggregations": None}]
         with self.assertRaisesRegex(RuntimeError, "oriso-live-chat-pre-dev / queue.*no fresh numeric"):

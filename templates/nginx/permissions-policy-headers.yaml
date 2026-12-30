@@ -14,4 +14,14 @@ metadata:
   namespace: {{ .Release.Namespace }}
 data:
   Permissions-Policy: {{ include "oriso.ingress.permissionsPolicy" (printf "https://%s" .Values.global.domainName) | quote }}
+---
+# main-ingress-app: the main-ingress Permissions-Policy plus the app's Referrer-Policy.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-response-headers
+  namespace: {{ .Release.Namespace }}
+data:
+  Permissions-Policy: {{ include "oriso.ingress.permissionsPolicy" (printf "https://acme%s" .Values.global.domainName) | quote }}
+  Referrer-Policy: {{ include "oriso.ingress.appReferrerPolicy" . | quote }}
 {{- end }}

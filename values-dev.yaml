@@ -42,6 +42,12 @@ global:
   # The live Dev release does not read this file: it passes
   # values-dev-operator-access.yaml instead (keep both in step).
   healthDashboardOperatorAccess: true
+  # Helm#778: the public routes refuse Keycloak administration and the master
+  # realm. Operators use kcadm inside the Keycloak pod, command line only
+  # (runbooks/keycloak-break-glass.md). UserService reaches the admin API
+  # in-cluster (UserService#2005). Rollback: set this to false.
+  keycloak:
+    privateAdministration: true
   # MariaDB loses no scheduling or eviction contest to stateless pods on Dev
   # (Helm#576). Dev is a single-release cluster, so the chart creates the class.
   datastorePriorityClass:
@@ -119,6 +125,14 @@ signoz:
     enabled: true
     apiKeySecret:
       name: "signoz-observability-api-key"
+    # Five-minute Web Vitals freshness check (#521). Create this Secret with a
+    # dedicated SigNoz Viewer key first: runbooks/signoz-managed-observability.md
+    # ("Schedule the stored-sample check"). Dev has no steady visitors, so a vital
+    # counts as fresh for a day (#774).
+    browserVitalsCheck:
+      enabled: true
+      apiKeySecretName: "signoz-browser-vitals-reader"
+      windowMinutes: 1440
   signoz:
     # The existing Dev ext4 CSI volume uses fsGroupPolicy: File. Kubelet
     # gives access to the root-owned SQLite data without copying the database.
@@ -232,6 +246,9 @@ signoz:
     tolerations: *signozTaint
   orisoIngress:
     devAliasRedirect: true
+    # Snippet-free SigNoz routes through the gateway, as Dev runs them (#536, #786).
+    prepareRouteGateway: true
+    useRouteGateway: true
   # Replaces the hand-applied, keyed MCP server (#304); callers bring their own key.
   orisoMcpServer:
     enabled: true
@@ -287,6 +304,9 @@ consultingTypeService:
   # enableDeviceDehydration: ORISO-Frontend#2637, pairs with matrix.dehydratedDevices.
   releaseToggleOverrides: "enableNewNotifications=true,enablePracticeArea=true,enableDeviceDehydration=true"
 userService:
+  # One private process per replica. Keep capacity for the rolling surge.
+  uploadScanner:
+    enabled: true
   # The old 1536Mi/2Gi came from pod metrics (#583) that measured G1's idle
   # young generation, not the live set (155-203 MB over 10 days in SigNoz).
   # Below a 1792 MiB limit the JVM picks SerialGC on its own; name it so the
@@ -375,6 +395,10 @@ matrix:
   # owner decision, 2026-11-21): no device on Dev was older than 30 days, so 30d
   # removed nothing while E2E runs added new devices every day.
   deleteStaleDevicesAfter: "7d"
+  # Frontend#3159: Dev's first Matrix sync went out uncompressed (757 KB for a 50-room
+  # counsellor on 29 Dec, encoded = decoded size). Stored room events gzip about 2.3x.
+  compressClientJson:
+    enabled: true
   # ORISO-Frontend#2637 (B3): counsellors must read enquiries from askers who
   # logged out. Parked devices have no last_seen, so the 7d cleanup keeps them.
   dehydratedDevices: true
@@ -426,6 +450,9 @@ matrixrtcEviction:
 # note is often detected as video/webm, so both spellings are listed.
 mediaScanner:
   enabled: true
+  # The old 2 GiB ceiling left little room for freshclam during a signature reload.
+  clamavResources:
+    limits: {memory: 3Gi}
   requestSecret:
     existingSecret: "media-scanner-request-secret"
   aiCheck:

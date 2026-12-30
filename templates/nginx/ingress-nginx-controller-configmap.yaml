@@ -13,7 +13,7 @@ data:
   # A controller-level snippet stays active when snippet annotations are disabled.
   server-snippet: {{ include "oriso.nginx.synapsePublicPaths" . | quote }}
   {{- if eq (include "oriso.ingress.standardRoutePolicies" .) "true" }}
-  global-allowed-response-headers: "Permissions-Policy"
+  global-allowed-response-headers: "Permissions-Policy,Referrer-Policy"
   limit-req-status-code: "429"
   {{- end }}
   # KDG epic #282 task 7: the ingress-nginx default upstream log format logs

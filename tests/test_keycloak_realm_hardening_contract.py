@@ -35,5 +35,19 @@ class KeycloakRealmHardeningContractTest(unittest.TestCase):
         self.assertEqual(REALM["accessTokenLifespan"], 18000)
 
 
+    def test_session_limits_match_the_reconciled_config(self):
+        for key, value in service_clients.SESSION_LIMITS.items():
+            self.assertEqual(REALM[key], value, key)
+
+    def test_session_limits_allow_the_longest_platform_setting_and_no_more(self):
+        # TenantService#400 ranges: sign-out after at most 600 minutes, "stay signed in" for at most 180 days.
+        self.assertEqual(REALM["ssoSessionMaxLifespan"], 600 * 60)
+        self.assertEqual(REALM["offlineSessionIdleTimeout"], 180 * 24 * 3600)
+        self.assertTrue(REALM["offlineSessionMaxLifespanEnabled"])
+        self.assertEqual(REALM["offlineSessionMaxLifespan"], 180 * 24 * 3600)
+        # The app signs in with a password grant; Keycloak's "remember me" does not apply to it.
+        self.assertFalse(REALM["rememberMe"])
+
+
 if __name__ == "__main__":
     unittest.main()

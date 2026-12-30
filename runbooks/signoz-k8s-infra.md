@@ -65,8 +65,11 @@ its three read-only directories.
 
 Only logs from the release namespace are tailed. SigNoz and `kube-system` logs
 are excluded. The collector parses the known nested ORISO JSON layout, retains
-trace/span correlation, level, logger, and service name, then unconditionally
-replaces the body with:
+trace/span correlation, level, logger, and service name, reads only the level
+from the plain-text formats of the release's services (Python logging, log4j,
+PostgreSQL, zap, klog, Redis, ClamAV, bracketed levels, `ERROR:` lines of the
+chart's scripts, the nginx status class), then unconditionally replaces the body
+with:
 
 ```text
 [ORISO log body suppressed by privacy policy]
@@ -74,6 +77,16 @@ replaces the body with:
 
 Free-text messages, stack traces, request correlation IDs, email addresses,
 tokens, and every unlisted log attribute are not exported.
+
+nginx `[error]` lines about a missing or forbidden file count as WARN, because any
+visitor can cause them. Lines without a known format, such as a bare `curl: (9) ...`
+from a job, have the level `UNSET` in `oriso.log.records`. The optional platform
+rule `platform-job-failed` reports the failed Job itself.
+
+When this level reading and the `error-log-burst` rule are first rolled out, restart
+Matrix Postgres with the corrected probes first, then the node agent, then run the
+managed dashboards and rules Job. The old probes write about 18 FATAL lines a minute,
+which is above the alert's limit of 12.
 
 The primary containers of the four Java deployments use the same service
 names for logs, traces and metrics. New agent logs carry `user-service`,

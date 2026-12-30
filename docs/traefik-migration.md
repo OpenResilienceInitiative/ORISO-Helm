@@ -41,6 +41,7 @@ DNS or the load balancer. Nothing in this change switches traffic.
 | `rewrite-target` | `replacePathRegex`; regexes end in `.*$` where nginx dropped the rest of the URI (`/service/tenant/<id>`) |
 | `permanent-redirect` (Element Call host, legacy room links, Storybook) | `redirectRegex` to the fixed URL |
 | Permissions-Policy snippet / custom headers | `headers.permissionsPolicy` on the same routes |
+| Referrer-Policy on `main-ingress-app` (snippet `more_set_headers` / custom headers) | `headers.referrerPolicy` on the app routes only; it replaces the frontend's own value, and `/auth` keeps Keycloak's `no-referrer` |
 | `enable-cors` (UserService, `/livekit/jwt`) | `headers.accessControl*`; preflights are answered at the edge (200 instead of 204). UserService allows only the configured platform origin (HTTPS by default), without cross-origin credentials |
 | `limit-rps`/`limit-rpm` × burst multiplier, `limit-whitelist`, 429 | `rateLimit` (average, period, burst = rate × multiplier); exempt CIDRs as a higher-priority `ClientIP` route; Traefik answers 429 |
 | `proxy-body-size` (default 1m, Matrix 10m, add-ons 16m, scanner, RUM 32k, E2E 256k) | `buffering.maxRequestBodyBytes` → 413, only on non-GET/HEAD routes so downloads, long polls and WebSockets stream unbuffered |
@@ -56,7 +57,8 @@ DNS or the load balancer. Nothing in this change switches traffic.
 ## Private Keycloak administration
 
 Leave `global.keycloak.privateAdministration` off until operators have a
-separate, tested route to Keycloak through a private network or VPN. This
+separate, tested route to Keycloak: a private network or VPN, or, as on Dev,
+`kcadm` inside the Keycloak pod (runbooks/keycloak-break-glass.md). This
 setting does not provision that route. Verify operator sign-in, emergency
 access, service accounts, provisioning and account recovery through the
 private route first. Check how services resolve the configured Keycloak

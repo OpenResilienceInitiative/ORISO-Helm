@@ -195,7 +195,7 @@ Several signals below do not exist until these sources are switched on (section 
 |---|---|---|
 | Kubernetes cluster state | `signozCollector.enabled=true` (cluster collector: `k8s_cluster`, `k8s_events`) | pod phase, restarts, deployment availability, `Pending` pods, events |
 | Nodes and volumes | same, node agent (`kubeletstats`, `hostmetrics`) | CPU, memory, disk per node, PVC usage. PVC metrics need the agent to read `persistentvolumes`; without it they are silently dropped (ORISO-Helm#412) |
-| Container logs | same, node agent (`filelog`, release namespace only) | level, logger, service and trace ids per log line; the body is suppressed by the privacy policy |
+| Container logs | same, node agent (`filelog`, release namespace only) | level, logger, service and trace ids per log line; the level is also read from common plain-text formats; `oriso.log.records` counts lines per level; the body is suppressed by the privacy policy |
 | ingress-nginx | `global.observability.appMetrics=true`: `--enable-metrics`, port `10254`, scraped by the cluster collector (`service.name=ingress-nginx`) | request rate, status codes, latency per ingress (labels carry the ingress path pattern, never client IPs) |
 | Keycloak | same switch: `KC_METRICS_ENABLED` + `KC_EVENT_METRICS_USER_ENABLED`, management port `9000`, path `/auth/metrics` (`service.name=keycloak`) | logins and errors per realm/client (never per user), HTTP, JVM, DB pool |
 | Synapse | same switch: `enable_metrics: true` plus a `metrics` listener on `9000`, path `/_synapse/metrics` (`service.name=synapse`) | request latency, event persistence, caches |
@@ -213,7 +213,7 @@ exact names in SigNoz after instrumenting**, and adjust the alert queries.
 
 | Signal | Source / metric | Threshold | Severity | First response |
 |---|---|---|---|---|
-| 5xx rate at the ingress | `nginx_ingress_controller_requests{status=~"5.."}` / all requests | > 2% over 5 min | **P1** | Check ip-anonymizer first (see below), then which ingress (`ingress` label) returns the errors, then that service's logs |
+| 5xx rate at the ingress | `nginx_ingress_controller_requests{status=~"5.."}`, or on Traefik `traefik_service_requests_total` and `traefik_entrypoint_requests_total` with `code=~"5.."`, / all requests | > 2% over 5 min | **P1** | Check ip-anonymizer first (see below), then which ingress (`ingress` label) returns the errors, then that service's logs |
 | p95 latency at the ingress | `nginx_ingress_controller_request_duration_seconds` | > 2 s over 10 min | P2 | Find the slow ingress; check that backend's latency and the database |
 | ip-anonymizer not available | deployment available replicas | < 1 for 1 min | **P1** | Every request depends on it (fail-closed on purpose). Restart it; **never** remove the auth-url from nginx to "get it working", that switches anonymization off |
 | ip-anonymizer auth errors | nginx error log `auth request unexpected status` or `could not be resolved` | > 0 over 5 min | **P1** | This once caused a full outage (DNS name without `.svc.cluster.local`): nginx answered every request with 500. Check the `global-auth-url` in the `ingress-nginx-controller` ConfigMap |
@@ -229,7 +229,7 @@ exact names in SigNoz after instrumenting**, and adjust the alert queries.
 | OOM kill | container termination reason `OOMKilled` | any | P2 | Raise the memory limit or look for a leak (JVM heap) |
 | Pod stuck in Pending | `k8s.pod.phase = Pending` | > 10 min | P2 | Usually no room left on the nodes; see node resources |
 | Image pull failure | pod event `ErrImagePull` / `ImagePullBackOff` | any | P1 during a deploy | Tag missing on GHCR, or the package is private (happened with ip-anonymizer) |
-| Helm hook job failed | `Job` with `status.failed > 0` in the release namespace | any | P2 | A failed post-upgrade hook marks the Helm release `failed` while the pods keep running the new version. Read the job log; successful hooks delete themselves, so follow them during the upgrade |
+| Job, CronJob or Helm hook job failed | `k8s.job.failed_pods` without success or active pod (rule `platform-job-failed`) | 2 min | P2 | A failed post-upgrade hook marks the Helm release `failed` while the pods keep running the new version. Read the job log; successful hooks delete themselves, so follow them during the upgrade |
 
 ### 3.4 Backend services (userservice, tenantservice, agencyservice, consultingtypeservice)
 

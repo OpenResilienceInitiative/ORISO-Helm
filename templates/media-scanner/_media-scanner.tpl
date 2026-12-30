@@ -656,7 +656,7 @@ spec:
           # covers freshclam updates plus clamd's /tmp socket. An emptyDir over
           # /var/lib/clamav would shadow the baked-in DB and make every pod
           # start depend on egress to database.clamav.net.
-          command: ["/init-unprivileged"]
+          command: {{- include "oriso.clamavCommand" $root | nindent 12 }}
           ports:
             - containerPort: {{ $values.clamavPort }}
               protocol: TCP

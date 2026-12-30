@@ -33,18 +33,22 @@ that nobody announced is treated as an incident.
 
 ## How to use it
 
-Use it from inside the cluster with `kcadm`. The credential stays in the pod environment and is never printed. Prefer a
-short-lived personal admin over enabling `realmadmin`.
+Use it from inside the cluster with `kcadm`. The password is piped from the Secret into the pod and is never printed. Do
+not use the pod's own `KEYCLOAK_ADMIN_PASSWORD`: the pod reads it only when it starts, and a changed Secret does not
+restart Keycloak, so after a rotation it is the old password. Prefer a short-lived personal admin over enabling
+`realmadmin`.
 
 **For operators — open an admin session in the Keycloak pod (skip if you only need the procedure):**
 ```text
 NS=caritas   # release namespace
-kubectl -n "$NS" exec -it deploy/keycloak -- /bin/bash
-# inside the pod; the variables come from keycloak-secret-env
-KC=/opt/keycloak/bin/kcadm.sh
-$KC config credentials --server http://localhost:8080/auth --realm master \
-  --user "$KEYCLOAK_ADMIN" --password "$KEYCLOAK_ADMIN_PASSWORD" --config /tmp/kcadm.config
-alias kc="$KC --config /tmp/kcadm.config"
+# sign in with the current password from the Secret
+kubectl -n "$NS" get secret keycloak-secret-env -o jsonpath='{.data.KEYCLOAK_ADMIN_PASSWORD}' | base64 -d |
+  kubectl -n "$NS" exec -i deploy/keycloak -c keycloak -- bash -c 'IFS= read -r P
+    /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080/auth --realm master \
+      --user "$KEYCLOAK_ADMIN" --password "$P" --config /tmp/kcadm.config'
+kubectl -n "$NS" exec -it deploy/keycloak -c keycloak -- /bin/bash
+# inside the pod; kcadm accepts --config only after the subcommand
+kc() { /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config; }
 # ... work ...
 rm -f /tmp/kcadm.config; exit
 ```
@@ -74,6 +78,35 @@ kc create "users/$RA_ID/logout" -r "$REALM"
 If `global.keycloak.bootstrapUsers.realmAdmin.disableExisting` is true, the next install or upgrade disables it again
 anyway.
 
+## When private administration is on
+
+With `global.keycloak.privateAdministration: true` (set for Dev in `values-dev.yaml`, ORISO-Helm#778; a live release
+follows the values it was upgraded with), the public routes refuse
+`/auth/admin` and the `master` realm with 403. There is no browser admin console then. The operator route is the
+command line above: `kcadm` inside the Keycloak pod talks to `localhost:8080` and never passes the public routes.
+
+- The ORISO Admin app, app-realm sign-in and the ORISO-realm token endpoint stay public.
+- UserService calls the admin API in-cluster through `KEYCLOAK_INTERNAL_ADMIN_URL` (ORISO-UserService#2005).
+  Hook Jobs already use the in-cluster address.
+- A script that needs the admin REST API from an operator machine goes through a tunnel, never the public host:
+
+```text
+# -t: closing the session also stops the port-forward on the host
+ssh -t -L 18080:127.0.0.1:18080 <operator>@<cluster host> \
+  kubectl -n caritas port-forward --address 127.0.0.1 svc/keycloak 18080:8080
+# then use http://127.0.0.1:18080/auth on the operator machine
+```
+
+**Check after enabling:** from outside, `/auth/admin/` and `/auth/realms/master/.well-known/openid-configuration`
+return 403, and `/auth/realms/<app realm>/.well-known/openid-configuration` returns 200. Then sign in to the ORISO
+Admin app, and check one UserService admin call (for example a username availability check).
+
+**Rollback:** set `global.keycloak.privateAdministration` back to `false` in the values the release is upgraded with (on
+Dev, the host's `values.yaml`) and upgrade. To restore public administration at once, without an upgrade, do both: set
+that value to `false`, and delete the IngressRoute `keycloak-private-administration-traefik` (and the Ingress
+`keycloak-private-administration` where ingress-nginx serves). If the value stays `true`, the next upgrade brings the
+block back. Record when and why in the issue.
+
 ## How a use is noticed
 
 The chart does not configure event storage for `master`. The ORISO realm keeps `eventsEnabled` and
@@ -100,8 +133,9 @@ without an announcement, is an incident.
 Fresh imports already ship it disabled. Existing realms keep whatever state they have until an operator opts in:
 
 1. Confirm the master break-glass session above works in that environment.
-2. Confirm that nobody still signs in as `realmadmin`. In the Admin Console, open the user's sessions, read the
-   last-login events if events are on, and ask the team.
+2. Confirm that nobody still signs in as `realmadmin`. In a break-glass session, set `REALM` and `RA_ID` as in "How to
+   use it", list the user's sessions with `kc get "users/$RA_ID/sessions" -r "$REALM"`, read the logins with
+   `kc get events -r "$REALM" -q type=LOGIN -q user="$RA_ID"` if events are on, and ask the team.
 3. Set `global.keycloak.bootstrapUsers.realmAdmin.disableExisting: true` in the environment values and upgrade. The
    `keycloak-reconcile-service-identities` hook disables the user and ends its sessions after the client reconcile
    has succeeded. It prints `REALM_ADMIN_DISABLED`, or `REALM_ADMIN_ABSENT` if the user does not exist. Repeat runs

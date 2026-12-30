@@ -39,7 +39,7 @@ least 12 characters (ORISO-Helm#540). Fields to fill in:
 - `global.secrets.*Password` / `*Pass` — database and service passwords. Synapse loads its Redis settings, including `global.secrets.redisdefaultPass`, from the mounted credentials Secret.
 - `global.secrets.matrixRegistrationSharedSecret` — Matrix shared secret without surrounding whitespace. Synapse reads it from the mounted `matrix-synapse-credentials`. Keep the existing value for the storage migration and coordinate any later rotation with the existing clients.
 - `global.keycloak.technicalUser.password` — Keycloak technical user password
-- `global.keycloak.serviceTechUserId` (in `values.yaml.default`, not a secret) — Keycloak user id (`sub`) of the `technical` user, rendered as TenantService `TECHNICAL_SERVICE_SUBJECT`. **Required, a UUID, no default.** On an existing realm look up the live id once (admin console, Users > technical > ID). Only a fresh install that imports `realm.json` may use its fixed id `8294c392-e1e0-405b-ac2f-ba3043cbad3e`. The reconcile hook compares it with the realm before changing anything and fails the release on a mismatch.
+- `global.keycloak.serviceTechUserId` (in `values.yaml.default`, not a secret) — Keycloak user id (`sub`) of the `technical` user, rendered as TenantService `TECHNICAL_SERVICE_SUBJECT`. **Required, a UUID, no default.** On an existing realm look up the live id once (in a `kcadm` session, see `runbooks/keycloak-break-glass.md`: `kc get users -r <realm> -q exact=true -q username=technical --fields id`). Only a fresh install that imports `realm.json` may use its fixed id `8294c392-e1e0-405b-ac2f-ba3043cbad3e`. The reconcile hook compares it with the realm before changing anything and fails the release on a mismatch.
 - `postgres.postgresPassword` — PostgreSQL password, rendered into `matrix-postgres-secret`, not a ConfigMap. The default engine is `sqlite3` to preserve compatibility with existing deployments. For a fresh Matrix database during a planned reset, explicitly set `matrix.database.engine: postgres` in your own `values.yaml`. Existing PostgreSQL installations must retain that override on every upgrade. Empty PostgreSQL storage initializes with UTF-8 and C locale. Follow the [fresh-install or migration instructions](runbooks/matrix-sqlite-to-postgres.md); selecting PostgreSQL neither migrates Matrix data nor deletes application/Keycloak users.
 - `global.matrix.matrixAdminUsername` / `matrixAdminPassword` — Matrix admin credentials (must live under `global:` so subcharts can read them)
 - `online-counseling-mongodb.*Password` / `*Pass` — MongoDB passwords
@@ -259,8 +259,8 @@ the defaults request about 12 GiB of memory for the long-running pods.
 ### Move ingress header and rate-status snippets to controller settings
 
 Before switching routes, prepare the serving ingress-nginx controller with
-`limit-req-status-code: "429"` and add `Permissions-Policy` to its existing
-`global-allowed-response-headers` list. The status setting applies to the whole
+`limit-req-status-code: "429"` and add `Permissions-Policy` and `Referrer-Policy`
+to its existing `global-allowed-response-headers` list. The status setting applies to the whole
 controller. Preserve its other keys, including the Dev HTTP/2 mitigation and
 access-log settings, and verify the reload on every ready controller replica.
 For the standalone Dev controller, persist the keys in its own configuration.
@@ -275,6 +275,26 @@ The remaining snippets are migrated under
 [Helm #536](https://github.com/OpenResilienceInitiative/ORISO-Helm/issues/536).
 Until that work makes snippet disabling possible, setting the new option to
 `false` restores the legacy per-route annotations.
+
+### App routes on `main-ingress-app` (Referrer-Policy)
+
+The app routes of the main host (`/`, `/static`, `/public`, `/error.400.html`)
+live on `main-ingress-app`, which sends `Referrer-Policy: same-origin`
+(ORISO-Frontend#1684). Keycloak on `/auth` keeps its own `no-referrer`. The first
+upgrade from a chart where `main-ingress` still held these paths moves them:
+
+- Before it, a controller in standard mode must list `Referrer-Policy` in
+  `global-allowed-response-headers` (verify the reload), or the app routes can
+  answer 503.
+- Helm updates `main-ingress` before it creates `main-ingress-app`, so the
+  admission webhook sees no overlapping host and path. Argo CD may apply both at
+  once; if the webhook refuses `main-ingress-app`, sync again (or retry), since
+  `main-ingress` no longer holds the paths. If creating `main-ingress-app`
+  fails, the app is unrouted until the next successful upgrade or sync: fix the
+  cause and apply again.
+- To roll back to such an older chart, delete `main-ingress-app` first
+  (`kubectl -n <namespace> delete ingress main-ingress-app`), then run
+  `helm rollback`; otherwise the webhook refuses the old `main-ingress`.
 
 ### Traefik next to ingress-nginx
 
