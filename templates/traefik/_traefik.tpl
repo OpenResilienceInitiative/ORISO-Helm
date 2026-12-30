@@ -136,7 +136,12 @@ unbuffered exactly as before.
 {{- $limit := .bodyLimit | default (dig "defaultMaxBodySize" "1m" ($root.Values.traefik | default dict)) -}}
 {{- $bytes := include "oriso.traefik.bytes" $limit -}}
 {{- $middlewares := .middlewares | default list -}}
-{{- $variants := list (dict "match" .match "priority" (int .priority) "middlewares" $middlewares) -}}
+{{- /* getMiddlewares apply to GET and HEAD only, which the body-limited variant below separates. */ -}}
+{{- $getOnly := .getMiddlewares | default list -}}
+{{- if and $getOnly (eq $bytes "0") -}}
+{{- fail (printf "Route %s: GET-only middlewares need a body limit, which splits off the other methods" .match) -}}
+{{- end -}}
+{{- $variants := list (dict "match" .match "priority" (int .priority) "middlewares" (concat $middlewares $getOnly)) -}}
 {{- if ne $bytes "0" -}}
 {{- $variants = prepend $variants (dict "match" (printf "(%s) && !Method(`GET`) && !Method(`HEAD`)" .match) "priority" (add (int .priority) 50) "middlewares" (append $middlewares (include "oriso.traefik.bodyMiddlewareName" $limit))) -}}
 {{- end -}}
@@ -158,6 +163,11 @@ unbuffered exactly as before.
     - name: {{ $.service }}
       port: {{ $.port }}
 {{- end }}
+{{- end -}}
+
+{{- /* matrix.compressClientJson.enabled: Traefik compresses Synapse's JSON GET answers (Frontend#3159). */ -}}
+{{- define "oriso.matrix.compressClientJson" -}}
+{{- dig "compressClientJson" "enabled" false (.Values.matrix | default dict) | toString -}}
 {{- end -}}
 
 {{- /* Middlewares in front of every gated API route when the account inactivity gate is on. */ -}}
