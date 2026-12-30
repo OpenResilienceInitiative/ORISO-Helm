@@ -459,11 +459,12 @@ networkPolicies:
     # Set an entry to null in an environment file to drop it.
     internetPods:
       # SMTP (configured in Admin Settings, so host and port are unknown to the chart).
-      # The other Spring services send no mail (Helm#756). List addonservice here
-      # only when addonService.discovery.staticAddons names an add-on on the internet.
+      # AgencyService and ConsultingTypeService send no mail (Helm#756).
       keycloak: {app: keycloak}
       userservice: {app: userservice}
       tenantservice: {app: tenantservice}
+      # Descriptions of add-ons (raw.githubusercontent.com)
+      addonservice: {app: addonservice}
       # Push and federation
       matrix-synapse: {app: matrix-synapse}
       # ClamAV signature updates and the AI scanning API
