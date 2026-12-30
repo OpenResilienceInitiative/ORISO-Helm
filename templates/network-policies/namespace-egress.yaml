@@ -10,6 +10,7 @@ With it on, a pod in the release namespace may only open connections to:
 - the kubelet on `nodeCidrs`, for the SigNoz node agent only;
 - the external cert-manager controller's metrics port, for the SigNoz cluster collector only
   (when `global.observability.externalCertManagerNamespace` and `appMetrics` are set);
+- the add-ons in `addonService.discovery.namespace`, for AddonService only;
 - the public internet (no private, CGNAT or link-local range, so no cloud metadata
   service), for the pods listed in `internetPods` only;
 - anything in `extraEgress`.
@@ -144,6 +145,28 @@ spec:
         # The scrape keeps only the controller's port named http-metrics (9402 by default).
         - protocol: TCP
           port: http-metrics
+{{- end }}
+{{- end }}
+{{- /* AddonService calls the add-ons it discovers in their own namespace. Each add-on picks its port. */ -}}
+{{- if (.Values.addonService).enabled }}
+{{- $addonNs := include "oriso.addonService.discoveryNamespace" . }}
+{{- if and (eq (include "oriso.addonService.kubernetesDiscovery" .) "true") (ne $addonNs .Release.Namespace) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: addonservice-addons-egress
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: addonservice
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $addonNs | quote }}
 {{- end }}
 {{- end }}
 {{- /* shortcut: IPv4 only; add ::/0 (minus fc00::/7, fe80::/10) once a cluster runs dual-stack. */ -}}
