@@ -72,7 +72,7 @@ spec:
 {{- /* nginx rewrite-target replaces the whole URI, so the trailing .* drops anything after the match. */}}
 {{- range $item := list
   (dict "name" "tenant-id" "regex" "^/service/tenant/([0-9]+).*$" "replacement" "/tenant/$1")
-  (dict "name" "tenant-public-root" "regex" "^.*$" "replacement" "/tenant/public/online-beratung")
+  (dict "name" "tenant-public-root" "regex" "^.*$" "replacement" (printf "/tenant/public/%s" (include "oriso.mainTenantSubdomain" $)))
   (dict "name" "matrix-compat" "regex" "^/sessions/.*/service/matrix/(.*)$" "replacement" "/matrix/$1")
   (dict "name" "livekit-sfu" "regex" "^/livekit/sfu/?(.*)$" "replacement" "/$1")
   (dict "name" "storybook" "regex" "^/storybook-(admin|frontend)/(.*)$" "replacement" "/$2")

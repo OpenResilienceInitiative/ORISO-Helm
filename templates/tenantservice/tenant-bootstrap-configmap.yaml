@@ -11,5 +11,5 @@ metadata:
   namespace: {{ .Release.Namespace }}
 data:
   tenant-bootstrap.sql: |-
-{{ .Files.Get "files/tenant-bootstrap.sql" | indent 4 }}
+{{ .Files.Get "files/tenant-bootstrap.sql" | replace "'online-beratung'," (printf "'%s'," (include "oriso.mainTenantSubdomain" .)) | indent 4 }}
 {{- end }}
