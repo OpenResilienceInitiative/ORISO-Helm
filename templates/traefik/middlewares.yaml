@@ -251,4 +251,21 @@ spec:
     secret: {{ required "global.observability.e2eTraceIngest.authSecret must name an existing basic-auth Secret when e2eTraceIngest is enabled" (get $e2e "authSecret") | quote }}
     realm: "ORISO E2E trace ingest"
 {{- end }}
+{{- if eq (include "oriso.matrix.compressClientJson" .) "true" }}
+---
+# Frontend#3159: compress Synapse's JSON (an initial sync is several MB). Only application/json,
+# so media and already compressed types pass unchanged. The routes attach it to GET and HEAD only.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-compress-matrix-json
+  namespace: {{ $ns }}
+  labels:
+    {{- include "oriso.traefik.labels" . | nindent 4 }}
+spec:
+  compress:
+    includedContentTypes:
+      - application/json
+    minResponseBodyBytes: 1024
+{{- end }}
 {{- end }}

@@ -202,17 +202,19 @@ container.
 ## Signature updates
 
 The ClamAV image carries the signature database it was built with (the
-pinned 1.5.4 digest: `daily` from August 2026). On start, `/init-unprivileged`
-launches `freshclam` as a daemon against `database.clamav.net` with
+pinned 1.5.4 digest: `daily` from August 2026). On start, both scanners first
+run `freshclam` once against `database.clamav.net` (at most 60 seconds) and only
+then start clamd, so a restarted pod scans with current signatures when egress
+works. After that, `/init-unprivileged` keeps `freshclam` running with
 `FRESHCLAM_CHECKS` (image default: 1 check a day; the chart does not change it)
-and clamd reloads after each update. The first check runs at start, so a
-restarted pod is current within minutes when egress works.
+and clamd reloads after each update.
 
 - **Egress:** the pod needs outbound HTTPS to `database.clamav.net`. Without it
   clamd still starts and scans, but only with the baked-in signatures, which
   get older with every day. Check after a rollout:
-  `kubectl -n <namespace> logs deploy/media-scanner -c clamav | grep -i -E "freshclam|daily"`
-  should show a recent `daily` version, not only the build date.
+  `kubectl -n <namespace> exec deploy/media-scanner -c clamav -- clamdscan --version`
+  (and `deploy/userservice -c upload-clamd`) shows the signatures clamd has
+  loaded. The date should be recent. The log only shows what was downloaded.
 - **Image bumps:** also bump the `clamav/clamav` digest at least once a month
   (new engine, fresher baked-in database). Every bump runs through the EICAR
   proof below in CI before it can merge.

@@ -43,7 +43,8 @@ def test_local_upload_scanner():
     init, = spec["initContainers"]
     scanner = spec["containers"][1]
     name = "oriso-upload-scan-" + uuid.uuid4().hex
-    with tempfile.TemporaryDirectory() as folder:
+    # freshclam leaves a private folder that only the container user can delete.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         root = Path(folder)
         db = root / "db"
         db.mkdir()
@@ -60,7 +61,9 @@ def test_local_upload_scanner():
                    "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777",
                    "--tmpfs", "/var/log/clamav:rw,nosuid,nodev,size=32m,mode=1777",
                    "-v", f"{db}:/var/lib/clamav", "-v", f"{config}:/etc/clamav/clamd.conf:ro",
-                   "-e", "CLAMAV_NO_FRESHCLAMD=true", scanner["image"])
+                   # No network: this also proves the start after a failed update.
+                   scanner["image"],
+                   *scanner["command"][1:])
             docker("exec", name, "clamdscan", "--ping=120:1", timeout=150)
             docker("exec", name, *scanner["livenessProbe"]["exec"]["command"])
             lines = docker("exec", name, "netstat", "-ln").stdout.splitlines()

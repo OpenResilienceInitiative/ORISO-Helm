@@ -115,6 +115,15 @@ class NamespaceEgressPolicyTest(unittest.TestCase):
         unset = egress_policies(render(*ADDON, *ENABLED, "--set-string", "global.observability.externalCertManagerNamespace="))
         self.assertNotIn("signoz-cluster-collector-cert-manager-egress", unset)
 
+    def test_only_addonservice_reaches_the_addons_namespace(self):
+        for workload, labels in self.pods.items():
+            with self.subTest(workload=workload):
+                self.assertEqual(may_connect(self.policies, labels, 8080, {"app": "x"}, namespace="addons"),
+                                 labels.get("app") == "addonservice")
+        for args in (["--set", "addonService.discovery.kubernetes=false"], ["--set", "addonService.enabled=false"]):
+            with self.subTest(args=args):
+                self.assertNotIn("addonservice-addons-egress", egress_policies(render(*ADDON, *ENABLED, *args)))
+
     def test_internet_only_for_listed_pods_and_never_private_ranges(self):
         internet = {name: p for name, p in self.policies.items() if name.startswith("internet-egress-")}
         self.assertTrue(internet)

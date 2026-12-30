@@ -919,7 +919,7 @@ spec:
         - name: upload-clamd
           image: {{ include "oriso.digestPinnedImage" (list "mediaScanner.clamavImage" .Values.mediaScanner.clamavImage) | quote }}
           imagePullPolicy: {{ include "oriso.imagePullPolicy" . | quote }}
-          command: ["/init-unprivileged"]
+          command: {{- include "oriso.clamavCommand" . | nindent 12 }}
           resources: {{- include "oriso.resources" (dict "root" $ "name" "uploadClamd" "values" .Values.userService.uploadScanner.resources) | nindent 12 }}
           securityContext:
             runAsUser: 100

@@ -395,6 +395,10 @@ matrix:
   # owner decision, 2026-11-21): no device on Dev was older than 30 days, so 30d
   # removed nothing while E2E runs added new devices every day.
   deleteStaleDevicesAfter: "7d"
+  # Frontend#3159: Dev's first Matrix sync went out uncompressed (757 KB for a 50-room
+  # counsellor on 29 Dec, encoded = decoded size). Stored room events gzip about 2.3x.
+  compressClientJson:
+    enabled: true
   # ORISO-Frontend#2637 (B3): counsellors must read enquiries from askers who
   # logged out. Parked devices have no last_seen, so the 7d cleanup keeps them.
   dehydratedDevices: true
