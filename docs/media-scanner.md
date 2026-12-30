@@ -88,7 +88,7 @@ repository, undownloadable.
 | 0 | clean | yes |
 | 1 | the file was rejected (infected, unsafe imagery) | yes |
 | 2 | the check could not be performed (clamd down, timeout, garbled reply) | **no** |
-| 3 | the AI check answered UNSURE (AI path only); still blocks | yes |
+| 3 | the AI check answered UNSURE or can not judge the file (AI path only); still blocks | yes |
 
 Separating 1 from 2 matters: a signature-update outage or a restarting clamd
 must not pin a perfectly clean file to "blocked" for the whole cache TTL. Both
@@ -165,9 +165,10 @@ The vision check sends chat images — potentially from minors, potentially
 intimate — to an external provider. It is therefore gated twice, and the chart
 enforces both gates by refusing to render:
 
-- `aiCheck.subProcessorAgreementSigned: true` — a signed zero-retention
-  KDG/AVV sub-processor agreement is on record and the provider is listed in the
-  sub-processor documentation (ORISO-Admin#734).
+- `aiCheck.subProcessorAgreementSigned: true` — a signed KDG/AVV sub-processor
+  agreement is on record, the provider is listed in the sub-processor
+  documentation (ORISO-Admin#734) and zero data retention is active for the
+  account (see below). Only the boolean `true` counts, not a string.
 - `aiCheck.existingSecret` — the API key exists as a referenced secret under the
   key `api-key`. There is no inline key path.
 
@@ -178,6 +179,26 @@ mediaScanner:
     subProcessorAgreementSigned: true
     existingSecret: media-scanner-ai-key
 ```
+
+**Retention is a setting of the provider account, not of the request.** The
+chart can neither switch it on nor prove it. For Mistral,
+[zero data retention](https://docs.mistral.ai/admin/monitor-comply/zero-data-retention)
+is requested from their support, approved per account and then shown in the
+Admin Panel under Privacy. Without it Mistral keeps inputs and outputs for 30
+rolling days to monitor abuse
+([privacy policy](https://legal.mistral.ai/terms/privacy-policy/)). Check it for
+the account behind the API key before setting the gate to `true`. Mistral
+documents no HTTP header for this, so the request sends none.
+
+**Model.** The default is `ministral-14b-2512`. Mistral
+[retired](https://docs.mistral.ai/getting-started/models/models_overview/)
+`pixtral-12b-2409` on 31 December 2025 and names Ministral 3 14B as its
+replacement. A retired model means `unavailable` for every picture, so check
+the provider's retirement dates when changing `aiCheck.model`.
+
+**Cache time.** With the AI path on, `resultCache.ttl` must be a whole number
+with one of the units `ms`, `s`, `m`, `h`, `d`, `w`, `y`, or a number of seconds.
+The render fails otherwise.
 
 Switching it on does **not** change the base scanner: `media-scanner` stays
 virus-only. It adds the AI path described in the next section, and clients use
@@ -191,9 +212,22 @@ trimming and upper-casing; no substring matching):
 | `SAFE` | 0 | `clean` |
 | `UNSAFE` | 1 | `unsafe` |
 | `UNSURE` | 3 (cached, blocks) | `uncertain` |
+| not asked: the file can not be judged (see below) | 3 (cached, blocks) | `uncertain` |
 | provider outage, timeout, non-2xx, bad body, any other answer | 2 (not cached) | `unavailable` |
 
 Every outcome other than `SAFE` blocks the file on this path.
+
+**What is sent.** Only still pictures in JPEG, PNG, GIF or WebP format.
+Everything else counts as not judged, never as clean, and stays in the cluster:
+other formats (HEIC, AVIF, SVG, PDF, ...), animated GIF, PNG and WebP files (the
+model would see a single frame) and pictures that are cut off or broken.
+
+**What is removed first.** The provider gets the pixels only. EXIF data (GPS
+position, camera, time), XMP, comments, colour profiles, embedded previews and
+data appended to the file are dropped before the request; the file the recipient
+downloads is unchanged. The EXIF orientation is dropped too, so the model may
+see a photo turned on its side.
+
 `ai-check.py` is the single integration point: swapping it for a self-hosted
 model changes nothing else in the pipeline.
 
@@ -224,8 +258,13 @@ script therefore records one word per file. The scanner writes each file to
 `<temp_directory>/<server_name>/<media_id>` before it calls the script; the
 script takes both ids from that path (exactly two segments, server name
 `[A-Za-z0-9._:-]`, media id `[A-Za-z0-9_-]`, otherwise nothing is recorded) and
-writes the word to a pod-local emptyDir. Recording is best effort and never
-changes the exit code.
+writes the word to `/verdicts`. Recording is best effort and never releases a
+file.
+
+**`unsafe` is final.** The scanner forgets a result after `resultCache.ttl` and
+scans again, and a model may answer differently the second time. A file once
+judged `unsafe` is blocked again without asking the provider, whatever a later
+scan would say, so the own-risk download never opens for it.
 
 A small sidecar (`verdict-server`, the pinned scanner image running the
 stdlib-only `verdict-server.py` from the ConfigMap, non-root, read-only root
@@ -240,16 +279,22 @@ GET /_media_ai/verdict/<server_name>/<media_id>
 ```
 
 Responses are `application/json` with `Cache-Control: no-store`. Entries
-older than `resultCache.ttl` are ignored and pruned. The verdicts live only in
-the pod: a restart or a second replica means `404` for files scanned
-elsewhere; the client then treats the file as unknown and keeps it blocked.
+older than `resultCache.ttl` are ignored and pruned, except `unsafe`. By default
+the verdicts live only in the pod (emptyDir): a second replica answers `404` for
+files scanned elsewhere, and the client keeps those blocked. A restart also
+forgets `unsafe`, so the picture is judged afresh. To keep the verdicts, name an
+existing PersistentVolumeClaim in `aiCheck.verdictClaim`. It must be mountable by
+every pod of the Deployment, including the extra one during a rollout
+(`ReadWriteMany`, or one node), and writable for group 1000. It holds media ids
+and one word per file, no picture data. `unsafe` entries are never deleted
+automatically.
 
 | Word | Meaning |
 | --- | --- |
 | `clean` | ClamAV and the AI check passed |
 | `virus` | ClamAV found malware |
 | `unsafe` | the model answered `UNSAFE` |
-| `uncertain` | the model answered `UNSURE` |
+| `uncertain` | the model answered `UNSURE`, or the file can not be judged (format, animation, broken) |
 | `unavailable` | a check could not be performed (clamd or provider down, timeout, unexpected answer), or the file was empty |
 
 ### What the client may do
@@ -356,8 +401,9 @@ promises above: off by default, pinned by digest, secrets by reference only, and
 fail-closed routing including the AI gate. It also covers the two paths: the
 base scanner never calls the AI check, the AI path renders only behind its
 gates, and the rendered `scan.py`, `ai-check.py` and `verdict-server.py` are run
-against a fake clamd and a fake provider (exit codes, verdict words, traversal
-and method checks, pruning). Run it with `python3` from the chart root; it
+against a fake clamd and a fake provider (exit codes, verdict words, a final
+`unsafe`, unsupported formats, removed metadata, traversal and method checks,
+pruning). Run it with `python3` from the chart root; it
 needs `helm` and PyYAML.
 
 `tests/media_scanner_eicar_test.py` is the runtime proof (ORISO-Helm#672). It

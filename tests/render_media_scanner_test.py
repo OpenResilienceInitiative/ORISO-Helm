@@ -20,6 +20,7 @@ verdict words are proven, not just rendered.
 
 from __future__ import annotations
 
+import base64
 import http.client
 import http.server
 import importlib.util
@@ -34,6 +35,8 @@ import sys
 import tempfile
 import threading
 import time
+
+import zlib
 
 import yaml
 
@@ -59,7 +62,93 @@ AI_OBJECTS = [
     ("Ingress", "media-scanner-ai-ingress"),
 ]
 AI_URL_KEYS = ("VITE_MEDIA_SCANNER_AI_URL", "VITE_MEDIA_SCANNER_AI_VERDICT_URL")
-PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+PRIVATE = b"GPS 52.5200 N 13.4050 E"  # stands in for EXIF, XMP and comments
+
+
+def png_chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack("!L", len(data)) + kind + data + struct.pack("!L", zlib.crc32(kind + data))
+
+
+def png(*extra: bytes) -> bytes:
+    """A 1x1 PNG with `extra` chunks before its pixels."""
+    return b"".join((
+        b"\x89PNG\r\n\x1a\n",
+        png_chunk(b"IHDR", struct.pack("!LLBBBBB", 1, 1, 8, 0, 0, 0, 0)),
+        *extra,
+        png_chunk(b"IDAT", zlib.compress(b"\0\x80")),
+        png_chunk(b"IEND", b""),
+    ))
+
+
+def jpeg_segment(marker: int, data: bytes) -> bytes:
+    return bytes((0xFF, marker)) + struct.pack("!H", len(data) + 2) + data
+
+
+# Structure only: a frame header, then two scans with stuffed and restart
+# markers inside, as a progressive photo has them.
+JPEG_BODY = b"".join((
+    jpeg_segment(0xEE, b"Adobe\0\x64\0\0\0\0\x01"),
+    jpeg_segment(0xDB, b"\0" + b"\x10" * 64),
+    jpeg_segment(0xC2, b"\x08\0\x01\0\x01\x01\x01\x11\0"),
+    jpeg_segment(0xDA, b"\x01\x01\0\0\0\0"), b"\x12\xff\x00\x34\xff\xd0\x56",
+    jpeg_segment(0xDA, b"\x01\x01\0\x01\x05\0"), b"\x78\xff\x00",
+    b"\xff\xd9",
+))
+
+
+def gif(frames: int, *extensions: bytes) -> bytes:
+    frame = b"\x2c" + struct.pack("<HHHHB", 0, 0, 1, 1, 0) + b"\x02\x02\x44\x01\0"
+    return b"GIF89a" + struct.pack("<HHBBB", 1, 1, 0x80, 0, 0) + b"\0" * 6 + b"".join(extensions) + frame * frames + b";"
+
+
+def gif_extension(label: int, data: bytes) -> bytes:
+    return bytes((0x21, label, len(data))) + data + b"\0"
+
+
+def webp(flags: int, *chunks: tuple[bytes, bytes]) -> bytes:
+    body = b"WEBP"
+    for kind, data in ((b"VP8X", bytes((flags,)) + b"\0" * 9), *chunks):
+        body += kind + struct.pack("<L", len(data)) + data + b"\0" * (len(data) % 2)
+    return b"RIFF" + struct.pack("<L", len(body)) + body
+
+
+PNG = png()
+# format: (what a phone or an editor writes, the same picture without the rest)
+PRIVATE_PICTURES = {
+    "jpeg": (
+        b"\xff\xd8" + jpeg_segment(0xE0, b"JFIF\0" + PRIVATE) + jpeg_segment(0xE1, b"Exif\0\0" + PRIVATE)
+        + jpeg_segment(0xFE, PRIVATE) + JPEG_BODY + b"motion photo " + PRIVATE,
+        b"\xff\xd8" + JPEG_BODY,
+    ),
+    "png": (
+        png(png_chunk(b"eXIf", PRIVATE), png_chunk(b"tEXt", b"Location\0" + PRIVATE), png_chunk(b"iTXt", PRIVATE)) + PRIVATE,
+        PNG,
+    ),
+    "gif": (
+        gif(1, gif_extension(0xFE, PRIVATE), gif_extension(0xF9, b"\0\0\0\0"), gif_extension(0xFF, b"XMP DataXMP" + PRIVATE)) + PRIVATE,
+        gif(1, gif_extension(0xF9, b"\0\0\0\0")),
+    ),
+    "webp": (
+        webp(0x2C, (b"ICCP", PRIVATE), (b"VP8L", b"pixel"), (b"EXIF", PRIVATE), (b"XMP ", PRIVATE)) + PRIVATE,
+        webp(0x00, (b"VP8L", b"pixel")),
+    ),
+}
+# Nothing here may ever count as clean: the model never saw it, or not all of it.
+NOT_JUDGED = {
+    "pdf": b"%PDF-1.4 hello",
+    "heic": b"\0\0\0\x18ftypheic\0\0\0\0mif1heic",
+    "avif": b"\0\0\0\x18ftypavif\0\0\0\0mif1avif",
+    "bmp": b"BM" + b"\0" * 60,
+    "tiff": b"II*\0" + b"\0" * 60,
+    "svg": b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+    "broken_png": b"\x89PNG\r\n\x1a\n" + b"\0" * 32,
+    "cut_off_jpeg": b"\xff\xd8" + JPEG_BODY[:-6],
+    "cut_off_webp": webp(0, (b"VP8L", b"pixel"))[:-4],
+    "cut_off_gif": gif(1)[:-3],
+    "animated_gif": gif(2),
+    "animated_png": png(png_chunk(b"acTL", struct.pack("!LL", 2, 0))),
+    "animated_webp": webp(0x02, (b"ANIM", b"\0" * 6), (b"ANMF", b"\0" * 24)),
+}
 FIXTURES = os.path.join(CHART_DIR, "tests", "fixtures")
 CLAMAV_VALUES = os.path.join(FIXTURES, "values-media-scanner-clamav.yaml")
 AI_VALUES = os.path.join(FIXTURES, "values-media-scanner-ai.yaml")
@@ -300,6 +389,49 @@ def assert_missing_request_secret_refuses(chart: str, scratch: str) -> None:
     assert "requestSecret.existingSecret" in error, error
 
 
+def ai_values(ai_check: str = "    subProcessorAgreementSigned: true\n", scanner: str = "") -> str:
+    return (
+        "mediaScanner:\n"
+        "  enabled: true\n"
+        "  requestSecret:\n"
+        "    existingSecret: media-scanner-request-secret\n"
+        "%s"
+        "  aiCheck:\n"
+        "    enabled: true\n"
+        "    existingSecret: media-scanner-ai-key\n"
+        "%s" % (scanner, ai_check)
+    )
+
+
+def assert_ai_settings(chart: str, scratch: str) -> None:
+    # The verdict sidecar reads the cache TTL too; a value it can not read
+    # must fail here and not as a pod that never becomes ready.
+    for index, ttl in enumerate(("1 hour", "soon", "1.5h", "-1h", "")):
+        values = write_values(scratch, "ttl-bad-%d.yaml" % index, ai_values(
+            scanner="  resultCache:\n    ttl: %s\n" % json.dumps(ttl)))
+        error = render_error(chart, values)
+        assert "resultCache.ttl" in error, "ttl %r: %s" % (ttl, error)
+    for index, (ttl, argument) in enumerate((('"90m"', "90m"), ('"250ms"', "250ms"), ("3600", "3600"), ('"2d"', "2d"))):
+        values = write_values(scratch, "ttl-good-%d.yaml" % index, ai_values(
+            scanner="  resultCache:\n    ttl: %s\n" % ttl))
+        verdict = containers_by_name(get(render(chart, values), "Deployment", "media-scanner-ai"))["verdict-server"]
+        assert verdict["args"][-2:] == ["--ttl", argument]
+    # The base path has no sidecar; the scanner itself reads more spellings.
+    base = write_values(scratch, "ttl-base.yaml",
+                        "mediaScanner:\n  enabled: true\n  requestSecret:\n    existingSecret: s\n"
+                        "  resultCache:\n    ttl: 1 hour\n")
+    assert get(render(chart, base), "Deployment", "media-scanner")
+
+    # Verdicts outlive the pod only where the operator names a volume.
+    values = write_values(scratch, "verdict-claim.yaml", ai_values(
+        "    subProcessorAgreementSigned: true\n    verdictClaim: media-scanner-ai-verdicts\n"))
+    pod = get(render(chart, values), "Deployment", "media-scanner-ai")["spec"]["template"]["spec"]
+    volumes = {volume["name"]: volume for volume in pod["volumes"]}
+    assert volumes["verdicts"] == {
+        "name": "verdicts", "persistentVolumeClaim": {"claimName": "media-scanner-ai-verdicts"},
+    }
+
+
 def assert_ai_gate(chart: str, scratch: str) -> None:
     unsigned = write_values(
         scratch,
@@ -329,8 +461,16 @@ def assert_ai_gate(chart: str, scratch: str) -> None:
     error = render_error(chart, keyless)
     assert "aiCheck.existingSecret" in error, error
 
+    # The agreement is a yes or no, not any non-empty text ("false" is one).
+    signed_as = []
+    for index, value in enumerate(('"false"', '"true"', "1", '"pending"')):
+        signed_as.append(write_values(scratch, "ai-signed-%d.yaml" % index, ai_values(
+            "    subProcessorAgreementSigned: %s\n" % value)))
+        error = render_error(chart, signed_as[-1])
+        assert "subProcessorAgreementSigned" in error, error
+
     # A gate that fails must also keep the AI path from rendering at all.
-    for values in (unsigned, keyless):
+    for values in (unsigned, keyless, *signed_as):
         assert "media-scanner-ai" not in helm_template(chart, values).stdout
 
 
@@ -386,7 +526,11 @@ def assert_ai_path(chart: str) -> None:
     assert config["result_cache"]["exit_codes_to_ignore"] == [2], "only failed checks stay uncached"
     assert config["scan"]["temp_directory"] == "/tmp/mcs"
     assert "/scripts/ai-check.py" in config_map["data"]["scan.py"], "the AI path must run the AI check"
-    assert "UNSURE" in config_map["data"]["ai-check.py"]
+    ai_check = config_map["data"]["ai-check.py"]
+    assert "UNSURE" in ai_check
+    # Mistral retired pixtral-12b-2409 on 31 Dec 2025 and names Ministral 3 14B
+    # as its replacement; a retired model answers no request.
+    assert 'MODEL = "ministral-14b-2512"' in ai_check, "the default model must not be a retired one"
 
     service = get(documents, "Service", "media-scanner-ai")
     assert service["spec"]["selector"] == {"app": "media-scanner-ai"}
@@ -469,16 +613,19 @@ class FakeProvider(http.server.ThreadingHTTPServer):
         self.status = 200
         self.answer = "SAFE"
         self.raw = None
+        self.cut_off = False
         self.requests = []
+        self.headers = []
         provider = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(inner):
+                provider.headers.append(dict(inner.headers.items()))
                 provider.requests.append(inner.rfile.read(int(inner.headers["Content-Length"])))
                 body = provider.raw if provider.raw is not None else json.dumps(
                     {"choices": [{"message": {"content": provider.answer}}]}).encode()
                 inner.send_response(provider.status)
-                inner.send_header("Content-Length", str(len(body)))
+                inner.send_header("Content-Length", str(len(body) + (100 if provider.cut_off else 0)))
                 inner.end_headers()
                 inner.wfile.write(body)
 
@@ -552,8 +699,9 @@ def assert_scripts_behave(chart: str, scratch: str) -> None:
             handle.write(substitute(base_data["scan.py"], {"CLAMD_PORT = 3310": clamd_port}))
 
         def scan(case, *, clamd_reply=b"stream: OK\0", answer="SAFE", status=200, raw=None,
-                 payload=PNG, script=ai_scan):
+                 cut_off=False, payload=PNG, script=ai_scan):
             clamd.reply, provider.answer, provider.status, provider.raw = clamd_reply, answer, status, raw
+            provider.cut_off = cut_off
             path = write_file(os.path.join(media_root, "matrix.test", case), payload)
             return run_script(script, path)
 
@@ -571,15 +719,57 @@ def assert_scripts_behave(chart: str, scratch: str) -> None:
             ("provider_500", {"status": 500}, 2, "unavailable"),
             ("provider_garbage", {"raw": b"not json"}, 2, "unavailable"),
             ("provider_schema", {"raw": b"{}"}, 2, "unavailable"),
+            # Python exits with 1 on an error nobody caught, and 1 means UNSAFE.
+            ("provider_cut_off", {"cut_off": True}, 2, "unavailable"),
             ("virus", {"clamd_reply": b"stream: Eicar-Test-Signature FOUND\0"}, 1, "virus"),
             ("clamd_garbled", {"clamd_reply": b"what\0"}, 2, "unavailable"),
-            ("not_an_image", {"payload": b"%PDF-1.4 hello"}, 0, "clean"),
         ]
         for case, kwargs, code, word in cases:
             result = scan(case, **kwargs)
             assert result.returncode == code, "%s: exit %s, expected %s\n%s" % (case, result.returncode, code, result.stderr)
             assert verdict_of(case) == word, "%s: verdict %r, expected %r" % (case, verdict_of(case), word)
         assert b"UNSURE" in provider.requests[0], "the prompt must offer the UNSURE answer"
+
+        # Mistral documents no such header; zero retention is approved per
+        # account. A request must not claim what nobody grants.
+        assert not any("retention" in name.lower() for headers in provider.headers for name in headers)
+
+        # What the model can not judge, or only in part, is never clean, and
+        # nothing of it leaves the cluster.
+        before = len(provider.requests)
+        for case, payload in NOT_JUDGED.items():
+            result = scan(case, payload=payload)
+            assert result.returncode == 3, "%s: exit %s, expected 3\n%s" % (case, result.returncode, result.stderr)
+            assert verdict_of(case) == "uncertain", (case, verdict_of(case))
+        assert len(provider.requests) == before, "an unsupported file must not be sent to the provider"
+
+        # The provider gets the pixels, not where, when or by whom they were taken.
+        for case, (original, stripped) in PRIVATE_PICTURES.items():
+            assert PRIVATE in original
+            result = scan("private_" + case, payload=original)
+            assert result.returncode == 0, "%s: %s" % (case, result.stderr)
+            content = json.loads(provider.requests[-1])["messages"][0]["content"]
+            prefix, encoded = content[1]["image_url"].split(",", 1)
+            assert prefix == "data:image/%s;base64" % case
+            assert base64.b64decode(encoded) == stripped, "%s: %r" % (case, base64.b64decode(encoded))
+
+        # UNSAFE sticks: once the scanner's cache has expired the script runs
+        # again, and no later answer or outage may open the own-risk download.
+        for case, kwargs in (
+            ("SAFE", {"answer": "SAFE"}),
+            ("UNSURE", {"answer": "UNSURE"}),
+            ("outage", {"status": 500}),
+            ("clamd", {"clamd_reply": b"what\0"}),
+        ):
+            assert scan("sticky", answer="UNSAFE").returncode == 1
+            before = len(provider.requests)
+            result = scan("sticky", **kwargs)
+            assert result.returncode == 1, "%s after UNSAFE: exit %s" % (case, result.returncode)
+            assert verdict_of("sticky") == "unsafe", "%s after UNSAFE: %s" % (case, verdict_of("sticky"))
+            assert len(provider.requests) == before, "a picture judged unsafe is not sent again"
+        # Every other verdict may still change.
+        assert scan("changing", answer="UNSURE").returncode == 3
+        assert scan("changing", answer="SAFE").returncode == 0 and verdict_of("changing") == "clean"
 
         # A virus never reaches the provider.
         before = len(provider.requests)
@@ -621,6 +811,11 @@ def assert_scripts_behave(chart: str, scratch: str) -> None:
         spec = importlib.util.spec_from_file_location("scan_ai", ai_scan)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        # Two scans of one picture at once: whichever ends last, UNSAFE stays.
+        module.MEDIA_PATH = os.path.join(media_root, "matrix.test", "both")
+        assert module.record_verdict("unsafe") == "unsafe"
+        assert module.record_verdict("clean") == "unsafe"
+        assert verdict_of("both") == "unsafe"
         assert module.media_key(media_root + "/matrix.test:8448/AbC_d-1") == ("matrix.test:8448", "AbC_d-1")
         for bad in ("/elsewhere/matrix.test/abc", media_root + "/../abc", media_root + "/./abc",
                     media_root + "/matrix.test/a.b", media_root + "/matrix.test/a/b",
@@ -672,6 +867,11 @@ def assert_verdict_server(source: str, root: str) -> None:
     expired = write_file(os.path.join(directory, "matrix.test", "expired1"), b"clean\n")
     old = time.time() - 7200
     os.utime(expired, (old, old))
+    # UNSAFE outlives the TTL; only a whole entry counts, not a left-over file.
+    sticky = write_file(os.path.join(directory, "matrix.test", "unsafe-old"), b"unsafe\n")
+    leftover = write_file(os.path.join(directory, "matrix.test", ".unsafe-old.7"), b"unsafe\n")
+    for path in (sticky, leftover):
+        os.utime(path, (old, old))
     os.symlink(os.path.join(root, "secret.txt"), os.path.join(directory, "matrix.test", "link1"))
 
     port = free_port()
@@ -691,7 +891,7 @@ def assert_verdict_server(source: str, root: str) -> None:
             raise AssertionError("verdict-server did not start: %s" % process.stderr.read1())
 
         for media_id, word in (("clean1", "clean"), ("virus1", "virus"), ("unsafe1", "unsafe"),
-                               ("unsure1", "uncertain"), ("failed1", "unavailable")):
+                               ("unsafe-old", "unsafe"), ("unsure1", "uncertain"), ("failed1", "unavailable")):
             status, headers, body = request(port, "GET", "/verdict/matrix.test/%s" % media_id)
             assert status == 200, (media_id, status)
             assert json.loads(body) == {"verdict": word}
@@ -720,10 +920,12 @@ def assert_verdict_server(source: str, root: str) -> None:
 
         # Pruning: entries older than the TTL disappear; fresh ones stay.
         for _ in range(50):
-            if not os.path.exists(expired):
+            if not os.path.exists(expired) and not os.path.exists(leftover):
                 break
             time.sleep(0.1)
         assert not os.path.exists(expired), "expired verdicts must be pruned"
+        assert not os.path.exists(leftover), "half-written files must be pruned"
+        assert os.path.exists(sticky), "an UNSAFE verdict must not be pruned"
         assert os.path.exists(os.path.join(directory, "matrix.test", "clean1"))
         assert os.path.exists(os.path.join(root, "secret.txt")), "pruning must stay inside the store"
     finally:
@@ -773,6 +975,7 @@ def main() -> None:
         assert_clamav_only(chart)
         assert_missing_request_secret_refuses(chart, temporary_directory)
         assert_ai_gate(chart, temporary_directory)
+        assert_ai_settings(chart, temporary_directory)
         assert_ai_path(chart)
         assert_scripts_behave(chart, temporary_directory)
         assert_staged_rollout(chart, temporary_directory)

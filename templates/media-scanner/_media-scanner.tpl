@@ -68,13 +68,15 @@ Exit 0 releases the file; anything else blocks it.
 AI path: ClamAV first, then the AI image check. The scanner answers every
 non-zero exit with the same 403, so this script also records one word per
 file under VERDICT_DIR for the verdict sidecar: clean, virus, unsafe,
-uncertain or unavailable.
+uncertain or unavailable. "unsafe" is final: the model may answer
+differently the next time, and that must not open the own-risk download.
 {{- else }}
 
 Virus-only path: ClamAV, nothing else.
 {{- end }}
 """
 {{- if $ai }}
+import fcntl
 import os
 import re
 {{- end }}
@@ -124,15 +126,28 @@ def media_key(path):
     return server_name, media_id
 
 
-def record_verdict(verdict):
-    """Best effort: a missing verdict only means the client sees 404.
+def recorded_verdict():
+    """The word recorded for this file by an earlier scan, or None."""
+    key = media_key(MEDIA_PATH)
+    if key is None:
+        return None
+    try:
+        with open(os.path.join(VERDICT_DIR, *key), "r", encoding="ascii", errors="replace") as handle:
+            return handle.read(32).strip()
+    except OSError:
+        return None
 
-    Never changes the exit code, so the scan stays fail-closed either way.
+
+def record_verdict(verdict):
+    """Record the verdict and return the one that counts.
+
+    That is the given one, unless the file was already judged "unsafe".
+    Best effort: a missing verdict only means the client sees 404.
     """
     key = media_key(MEDIA_PATH)
     if key is None:
         print("scan: verdict not recorded (unexpected file path)", file=sys.stderr)
-        return
+        return verdict
     directory = os.path.join(VERDICT_DIR, key[0])
     target = os.path.join(directory, key[1])
     # The leading dot keeps the half-written file outside the media id
@@ -140,17 +155,25 @@ def record_verdict(verdict):
     temporary = os.path.join(directory, ".%s.%d" % (key[1], os.getpid()))
     try:
         os.makedirs(directory, exist_ok=True)
-        with open(temporary, "w", encoding="ascii") as handle:
-            handle.write(verdict + "\n")
-        os.replace(temporary, target)
+        # Two scans of one file can end at the same time; without the lock the
+        # later one could overwrite an "unsafe" it has not seen.
+        with open(os.path.join(VERDICT_DIR, ".lock"), "w", encoding="ascii") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if recorded_verdict() == "unsafe":
+                return "unsafe"
+            with open(temporary, "w", encoding="ascii") as handle:
+                handle.write(verdict + "\n")
+            os.replace(temporary, target)
     except OSError as error:
         print("scan: verdict not recorded (%s)" % error, file=sys.stderr)
+    return verdict
 {{- end }}
 
 
 def finish(code, verdict, message):
     {{- if $ai }}
-    record_verdict(verdict)
+    if record_verdict(verdict) == "unsafe" and verdict != "unsafe":
+        code, message = EXIT_REJECTED, "judged unsafe before -> block"
     {{- end }}
     print("scan: %s" % message, file=sys.stderr)
     sys.exit(code)
@@ -186,6 +209,8 @@ def main():
     path = sys.argv[1]
     {{- if $ai }}
     MEDIA_PATH = path
+    if recorded_verdict() == "unsafe":
+        finish(EXIT_REJECTED, "unsafe", "judged unsafe before -> block")
     {{- end }}
 
     try:
@@ -210,7 +235,8 @@ def main():
     {{- if $ai }}
 
     # 2) AI image check. This path only exists where the AI family is switched
-    #    on, which requires a recorded sub-processor agreement.
+    #    on, which requires a recorded sub-processor agreement. The client
+    #    sends only pictures here; anything else comes back as uncertain.
     try:
         result = subprocess.run(
             [sys.executable, AI_CHECK, path],
@@ -247,13 +273,22 @@ if __name__ == "__main__":
 
 This file is the single integration point with the external vision
 provider. Swapping it for a self-hosted model changes nothing else in the
-pipeline. Non-images are passed through untouched; ClamAV has already run.
+pipeline.
 
-Exit codes: 0 SAFE, 1 UNSAFE, 3 UNSURE (cacheable, blocks),
+Only a still JPEG, PNG, GIF or WebP is sent. Any other file, an animation
+(the model would see one frame of it) and a picture this script can not read
+to its end were not judged, so they are UNSURE and never SAFE.
+
+Only the pixels are sent: EXIF (GPS position, camera, time), XMP, comments,
+embedded thumbnails and trailing data stay here. The EXIF orientation goes
+with them, so the model may see a photo turned on its side.
+
+Exit codes: 0 SAFE, 1 UNSAFE, 3 UNSURE or not judged (cacheable, blocks),
 2 the check could not be performed (never cached).
 """
 import base64
 import json
+import struct
 import sys
 import urllib.error
 import urllib.request
@@ -274,26 +309,172 @@ PROMPT = (
     "UNSURE = you cannot decide between SAFE and UNSAFE with confidence."
 )
 
-IMAGE_SIGNATURES = (
-    (b"\xff\xd8\xff", "image/jpeg"),
-    (b"\x89PNG\r\n\x1a\n", "image/png"),
-    (b"GIF87a", "image/gif"),
-    (b"GIF89a", "image/gif"),
-)
+# What a decoder needs to draw the picture; everything else is dropped.
+JPEG_SEGMENTS = frozenset((*range(0xC0, 0xD0), 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF))
+JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+PNG_CHUNKS = frozenset((b"IHDR", b"PLTE", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"sBIT", b"IDAT", b"IEND"))
+WEBP_CHUNKS = frozenset((b"VP8X", b"ALPH", b"VP8 ", b"VP8L"))
+WEBP_ANIMATED = 0x02
+WEBP_ALPHA = 0x10
+
+
+class NotJudged(Exception):
+    """The model can not judge this file, or not all of it."""
+
+
+def take(data, start, length):
+    if start + length > len(data):
+        raise NotJudged("the picture is cut off")
+    return data[start:start + length]
+
+
+def jpeg_pixels(data):
+    kept = [b"\xff\xd8"]
+    position = 2
+    frame = scan = False
+    while True:
+        if take(data, position, 1) != b"\xff":
+            raise NotJudged("broken JPEG")
+        while take(data, position, 1) == b"\xff":
+            position += 1
+        marker = data[position]
+        position += 1
+        if marker == 0xD9:
+            break
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            continue
+        length = struct.unpack("!H", take(data, position, 2))[0]
+        segment = take(data, position, length)
+        if length < 2:
+            raise NotJudged("broken JPEG")
+        position += length
+        if marker == 0xEE and segment[2:7] == b"Adobe" and length >= 14:
+            # Says how the colours are stored; without it some turn negative.
+            kept.append(b"\xff\xee\x00\x0e" + segment[2:14])
+        elif marker in JPEG_SEGMENTS:
+            kept.append(bytes((0xFF, marker)) + segment)
+        frame = frame or marker in JPEG_FRAMES
+        if marker != 0xDA:
+            continue
+        scan = True
+        # Picture data runs up to the next marker; 0xFF00 is a stuffed byte
+        # and 0xFFD0-0xFFD7 are restart markers inside it.
+        start = position
+        while True:
+            position = data.find(b"\xff", position)
+            if position < 0:
+                raise NotJudged("the picture is cut off")
+            following = take(data, position + 1, 1)[0]
+            if following != 0 and not 0xD0 <= following <= 0xD7:
+                break
+            position += 2
+        kept.append(data[start:position])
+    if not frame or not scan:
+        raise NotJudged("JPEG without a picture")
+    return b"".join(kept) + b"\xff\xd9"
+
+
+def png_pixels(data):
+    kept = [data[:8]]
+    position = 8
+    kinds = set()
+    while b"IEND" not in kinds:
+        length, kind = struct.unpack("!L4s", take(data, position, 8))
+        chunk = take(data, position, length + 12)
+        position += length + 12
+        if kind == b"acTL":
+            raise NotJudged("animated PNG")
+        kinds.add(kind)
+        if kind in PNG_CHUNKS:
+            kept.append(chunk)
+    if not {b"IHDR", b"IDAT"} <= kinds:
+        raise NotJudged("PNG without a picture")
+    return b"".join(kept)
+
+
+def gif_colours(flags):
+    return 3 * 2 ** ((flags & 7) + 1) if flags & 0x80 else 0
+
+
+def gif_blocks_end(data, position):
+    while True:
+        length = take(data, position, 1)[0]
+        take(data, position, length + 1)
+        position += length + 1
+        if length == 0:
+            return position
+
+
+def gif_pixels(data):
+    position = 13 + gif_colours(take(data, 0, 13)[10])
+    kept = [take(data, 0, position)]
+    frames = 0
+    while True:
+        start = position
+        kind = take(data, position, 1)
+        if kind == b"\x3b":
+            break
+        if kind == b"\x21":
+            label = take(data, position, 2)[1]
+            position = gif_blocks_end(data, position + 2)
+            if label == 0xF9:  # transparency; the rest is text and comments
+                kept.append(data[start:position])
+        elif kind == b"\x2c":
+            frames += 1
+            if frames > 1:
+                raise NotJudged("animated GIF")
+            flags = take(data, position, 10)[9]
+            position = gif_blocks_end(data, position + 11 + gif_colours(flags))
+            kept.append(data[start:position])
+        else:
+            raise NotJudged("broken GIF")
+    if not frames:
+        raise NotJudged("GIF without a picture")
+    return b"".join(kept) + b"\x3b"
+
+
+def webp_pixels(data):
+    end = 8 + struct.unpack("<L", take(data, 4, 4))[0]
+    take(data, 0, end)
+    kept = [b"WEBP"]
+    position = 12
+    pictures = 0
+    while position < end:
+        kind, length = struct.unpack("<4sL", take(data, position, 8))
+        content = take(data, position + 8, length)
+        position += 8 + length + length % 2
+        if kind == b"VP8X":
+            flags = content[0] if content else 0
+            if flags & WEBP_ANIMATED:
+                raise NotJudged("animated WebP")
+            content = bytes((flags & WEBP_ALPHA,)) + content[1:]
+        if kind in (b"ANIM", b"ANMF"):
+            raise NotJudged("animated WebP")
+        if kind in WEBP_CHUNKS:
+            kept.append(kind + struct.pack("<L", len(content)) + content + b"\0" * (len(content) % 2))
+        pictures += kind in (b"VP8 ", b"VP8L")
+    if pictures != 1:
+        raise NotJudged("WebP without a picture")
+    body = b"".join(kept)
+    return b"RIFF" + struct.pack("<L", len(body)) + body
+
+
+def picture(data):
+    """(mime type, the picture without anything but its pixels)."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", jpeg_pixels(data)
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", png_pixels(data)
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif", gif_pixels(data)
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp", webp_pixels(data)
+    raise NotJudged("not a JPEG, PNG, GIF or WebP")
 
 
 def block(code, message):
     print("ai-check: %s" % message, file=sys.stderr)
     sys.exit(code)
-
-
-def image_mime(head):
-    for signature, mime in IMAGE_SIGNATURES:
-        if head.startswith(signature):
-            return mime
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return "image/webp"
-    return None
 
 
 def main():
@@ -303,16 +484,14 @@ def main():
 
     try:
         with open(path, "rb") as handle:
-            head = handle.read(16)
-            handle.seek(0)
-            payload = handle.read()
+            original = handle.read()
     except OSError as error:
         block(EXIT_CHECK_FAILED, "unreadable file (%s) -> block" % error)
 
-    mime = image_mime(head)
-    if mime is None:
-        # Not an image: nothing for a vision model to judge.
-        sys.exit(EXIT_CLEAN)
+    try:
+        mime, payload = picture(original)
+    except NotJudged as error:
+        block(EXIT_UNCERTAIN, "not judged (%s) -> block" % error)
 
     try:
         with open(KEY_PATH, "r", encoding="utf-8") as handle:
@@ -348,8 +527,6 @@ def main():
         headers={
             "Authorization": "Bearer %s" % api_key,
             "Content-Type": "application/json",
-            # Contractually agreed zero retention, asserted per request.
-            "X-Zero-Retention": "true",
         },
     )
 
@@ -379,7 +556,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        # Python would exit with 1, which means UNSAFE.
+        block(EXIT_CHECK_FAILED, "%s -> block" % type(error).__name__)
 {{- end -}}
 
 {{- /* verdict-server.py: read-only verdict endpoint of the AI path. */ -}}
@@ -394,12 +575,15 @@ or a failed check. scan.py writes one word per file to
 
   GET /verdict/<server_name>/<media_id>  200 {"verdict": "<word>"}
                                          404 unknown or expired
+                                             ("unsafe" does not expire)
                                          400 invalid ids
   GET /healthz                           200 {"status": "ok"}
 
 Every other method answers 405. Standard library only. No listing, no
 traversal: both ids must match strict patterns before any file is opened.
-Entries older than the scanner's result-cache TTL are ignored and pruned.
+Entries older than the scanner's result-cache TTL are ignored and pruned,
+except "unsafe": scan.py reads it back so that a later scan of the same file
+can not replace it.
 """
 import argparse
 import json
@@ -416,7 +600,8 @@ SERVER_NAME = re.compile(r"[A-Za-z0-9._:-]{1,255}")
 MEDIA_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")
 PREFIX = "/verdict/"
 # Duration as matrix-content-scanner reads result_cache.ttl: a suffix of
-# ms, s, m, h, d, w or y, or a bare number of seconds (as humanfriendly.parse_timespan, which matrix-content-scanner uses).
+# ms, s, m, h, d, w or y, or a bare number of seconds. The render rejects
+# anything else (media-scanner-configmap.yaml).
 DURATION = re.compile(r"(\d+)(ms|s|m|h|d|w|y)?")
 UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "y": 31536000}
 
@@ -450,9 +635,11 @@ class Store:
             return None
         with os.fdopen(descriptor, "rb") as handle:
             status = os.fstat(handle.fileno())
-            if not stat.S_ISREG(status.st_mode) or time.time() - status.st_mtime > self.ttl:
+            if not stat.S_ISREG(status.st_mode):
                 return None
             word = handle.read(32).decode("ascii", "replace").strip()
+        if word != "unsafe" and time.time() - status.st_mtime > self.ttl:
+            return None
         return word if word in VERDICTS else None
 
     def prune(self):
@@ -470,8 +657,11 @@ class Store:
                 continue
             for entry in entries:
                 try:
-                    if entry.stat(follow_symlinks=False).st_mtime < cutoff:
-                        os.unlink(entry.path)
+                    if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
+                        continue
+                    if self.read(server.name, entry.name) == "unsafe" and valid_ids(server.name, entry.name):
+                        continue
+                    os.unlink(entry.path)
                 except OSError:
                     pass
 
@@ -727,7 +917,8 @@ spec:
             - name: verdict-script
               mountPath: /scripts
               readOnly: true
-            # Writable only to prune entries older than the result-cache TTL;
+            # Writable only to prune entries older than the result-cache TTL
+            # (never "unsafe");
             # the HTTP side never writes.
             - name: verdicts
               mountPath: /verdicts
@@ -782,10 +973,16 @@ spec:
             items:
               - key: verdict-server.py
                 path: verdict-server.py
-        # One word per scanned file; small, and gone with the pod.
+        # One word per scanned file, no picture data. Without a claim the
+        # words, "unsafe" included, are gone with the pod.
         - name: verdicts
+          {{- with $values.aiCheck.verdictClaim }}
+          persistentVolumeClaim:
+            claimName: {{ . | quote }}
+          {{- else }}
           emptyDir:
             sizeLimit: 64Mi
+          {{- end }}
         {{- end }}
         - name: tmp
           emptyDir: {}

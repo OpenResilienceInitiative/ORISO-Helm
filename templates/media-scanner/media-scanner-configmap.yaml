@@ -3,8 +3,11 @@
 {{- fail "mediaScanner.enabled requires mediaScanner.requestSecret.existingSecret (32 random bytes, base64-encoded, under key `request-secret`). Create it out-of-band: `head -c 32 /dev/urandom | base64`. The chart never generates or commits this secret." }}
 {{- end }}
 {{- if .Values.mediaScanner.aiCheck.enabled }}
-{{- if not .Values.mediaScanner.aiCheck.subProcessorAgreementSigned }}
-{{- fail "mediaScanner.aiCheck.enabled requires mediaScanner.aiCheck.subProcessorAgreementSigned=true. The AI vision check sends chat images to an external sub-processor; a signed zero-retention KDG/AVV agreement must be recorded first (ORISO-Admin#734)." }}
+{{- if ne (toJson .Values.mediaScanner.aiCheck.subProcessorAgreementSigned) "true" }}
+{{- fail "mediaScanner.aiCheck.enabled requires mediaScanner.aiCheck.subProcessorAgreementSigned=true (the boolean, not a string). The AI vision check sends chat images to an external sub-processor; a KDG/AVV agreement must be signed first, and the provider must have approved zero data retention for the account behind the API key (ORISO-Admin#734)." }}
+{{- end }}
+{{- if not (regexMatch "^[0-9]+(ms|s|m|h|d|w|y)?$" (toString .Values.mediaScanner.resultCache.ttl)) }}
+{{- fail (printf "mediaScanner.resultCache.ttl is %q; with mediaScanner.aiCheck.enabled it must be a whole number with one of the units ms, s, m, h, d, w, y (`1h`, `90m`) or a number of seconds." (toString .Values.mediaScanner.resultCache.ttl)) }}
 {{- end }}
 {{- if not .Values.mediaScanner.aiCheck.existingSecret }}
 {{- fail "mediaScanner.aiCheck.enabled requires mediaScanner.aiCheck.existingSecret (key: `api-key`). API keys are referenced, never inlined into a values file." }}
@@ -28,7 +31,8 @@
 #   2 = the check could not be performed (clamd down, timeout, bad response).
 #       Still blocks, but is deliberately NOT cached, so a transient outage
 #       cannot pin a clean file to "blocked" for the whole cache TTL.
-#   3 = the AI check is unsure (AI path only) — cacheable, blocks.
+#   3 = the AI check is unsure or can not judge the file (AI path only) —
+#       cacheable, blocks.
 apiVersion: v1
 kind: ConfigMap
 metadata:
