@@ -135,9 +135,13 @@ class NamespaceEgressPolicyTest(unittest.TestCase):
                 self.assertEqual(set(peer["ipBlock"]["except"]), PRIVATE)
                 # A listed label set that matches no rendered pod is a stale entry.
                 self.assertTrue(any(selects(policy["spec"]["podSelector"], labels) for labels in self.all_pods))
-        for workload in ("frontend", "admin", "mariadb", "redis", "element-call"):
+        # The two Spring services send no mail and call nothing outside the cluster (#756).
+        for workload in ("frontend", "admin", "mariadb", "redis", "element-call",
+                         "agencyservice", "consultingtypeservice"):
             with self.subTest(workload=workload):
                 self.assertFalse(may_connect(self.policies, self.pods[workload], 443, ip=("0.0.0.0/0", "8.8.8.8")))
+        # AddonService fetches add-on READMEs from raw.githubusercontent.com.
+        self.assertTrue(may_connect(self.policies, self.pods["addonservice"], 443, ip=("0.0.0.0/0", "8.8.8.8")))
 
     def test_entries_can_be_dropped_and_rules_added(self):
         rendered = egress_policies(render(*ADDON, *ENABLED,
