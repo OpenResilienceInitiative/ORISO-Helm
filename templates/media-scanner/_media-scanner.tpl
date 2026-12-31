@@ -611,7 +611,8 @@ def main():
         block(EXIT_UNCERTAIN, "UNSURE -> block")
     if answer == "SAFE":
         sys.exit(EXIT_CLEAN)
-    block(EXIT_CHECK_FAILED, "unparseable answer %r -> block" % answer[:80])
+    # Never the text: a chatty answer describes the picture.
+    block(EXIT_CHECK_FAILED, "unparseable answer (%d characters) -> block" % len(answer))
 
 
 if __name__ == "__main__":

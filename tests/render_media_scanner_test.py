@@ -752,6 +752,11 @@ def assert_scripts_behave(chart: str, scratch: str) -> None:
             result = scan(case, **kwargs)
             assert result.returncode == code, "%s: exit %s, expected %s\n%s" % (case, result.returncode, code, result.stderr)
             assert verdict_of(case) == word, "%s: verdict %r, expected %r" % (case, verdict_of(case), word)
+            if case == "chatty":
+                # A chatty answer describes the picture; it must not reach the logs.
+                logged = (result.stdout + result.stderr).upper()
+                assert "CANNOT TELL" not in logged, "the model's answer text was logged: %s" % logged
+                assert "UNPARSEABLE ANSWER" in logged, "the block must still name its reason"
         assert b"UNSURE" in provider.requests[0], "the prompt must offer the UNSURE answer"
 
         # Mistral documents no such header; zero retention is approved per
