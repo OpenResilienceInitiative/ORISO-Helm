@@ -44,6 +44,12 @@ false, so null, 0 or an empty value must be refused as well. */ -}}
 {{- $pipelines := dig "service" "pipelines" (dict) $collectorConfig -}}
 {{- $_ := unset $pipelines "traces/e2e" -}}
 {{- end -}}
+{{- with .Values.otelCollector.batchTimeout -}}
+{{- if not (regexMatch "^[1-9][0-9]*(ms|s)$" (toString .)) -}}
+{{- fail "otelCollector.batchTimeout must be a duration such as 500ms or 5s" -}}
+{{- end -}}
+{{- $_ := set $collectorConfig.processors.batch "timeout" . -}}
+{{- end -}}
 {{- /* Helm#764: see files/oriso-self-telemetry-policy.yaml. */ -}}
 {{- $selfTelemetry := dig "selfTelemetry" "enabled" false .Values.otelCollector -}}
 {{- if not (kindIs "bool" $selfTelemetry) -}}

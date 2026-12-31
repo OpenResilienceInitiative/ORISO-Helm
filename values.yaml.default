@@ -1171,6 +1171,9 @@ signoz:
     # ClickHouse writes succeed (Helm#764). Needs signoz.clusterName; not with privateOtlp.
     selfTelemetry:
       enabled: false
+    # Longest wait before the collector writes a batch to ClickHouse, e.g. 5s. Empty keeps the chart's
+    # 1s. A crash loses at most this much telemetry. Not used with privateOtlp.
+    batchTimeout: ""
     ports:
       jaeger-thrift:
         enabled: false

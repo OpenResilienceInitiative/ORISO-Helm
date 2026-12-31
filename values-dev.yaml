@@ -235,6 +235,8 @@ signoz:
   # k8s.cluster.name on the collector's own metrics (Helm#764); same as signozCollector.clusterName.
   clusterName: "oriso-dev"
   otelCollector:
+    # Fewer, larger ClickHouse inserts; the chart default of 1s causes ~27/s.
+    batchTimeout: 5s
     selfTelemetry:
       enabled: true
     ports:
