@@ -1,0 +1,10 @@
+# Copy to /etc/rancher/k3s/config.yaml.d/audit.yaml on the Dev control plane node.
+# Runbook: dev-k3s-audit-logging.md.
+kube-apiserver-arg:
+  - audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml
+  - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+  # Keep 30 days. A new file starts at 100 MB; at most 20 old ones stay, compressed.
+  - audit-log-maxage=30
+  - audit-log-maxbackup=20
+  - audit-log-maxsize=100
+  - audit-log-compress=true
