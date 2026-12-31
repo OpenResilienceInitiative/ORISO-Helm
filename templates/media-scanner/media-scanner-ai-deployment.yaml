@@ -1,0 +1,5 @@
+{{- if eq (include "oriso.mediaScanner.aiEnabled" .) "true" }}
+# AI media path: matrix-content-scanner + ClamAV + verdict sidecar (ADR-019,
+# ORISO-Frontend#2976). Off by default; the pod spec lives in _media-scanner.tpl.
+{{ include "oriso.mediaScanner.deployment" (dict "root" . "ai" true) }}
+{{- end }}

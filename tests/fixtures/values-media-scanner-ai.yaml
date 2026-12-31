@@ -1,5 +1,5 @@
 # Fully gated AI overlay used by tests/render_media_scanner_test.py: the AI
-# check only renders once the zero-retention sub-processor agreement is on
+# check only renders once the signed sub-processor agreement is on
 # record (ORISO-Admin#734) and the API key exists as a referenced secret.
 global:
   domainName: "pre-dev.oriso.internal"

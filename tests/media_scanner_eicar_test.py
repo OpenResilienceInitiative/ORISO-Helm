@@ -288,7 +288,6 @@ class ScannerStack:
         self.mock_dir = self._dir("mock")
         self._write(self.config_dir, "config.yaml", yaml.safe_dump(config), 0o444)
         self._write(self.scripts_dir, "scan.py", configmap["data"]["scan.py"], 0o555)
-        self._write(self.scripts_dir, "ai-check.py", configmap["data"]["ai-check.py"], 0o555)
         # Same shape as the Dev Secret: base64 text of 32 random bytes.
         self._write(self.crypto_dir, "request-secret", base64.b64encode(os.urandom(32)).decode(), 0o444)
         self._write(self.mock_dir, "homeserver.py", MOCK_HOMESERVER, 0o444)

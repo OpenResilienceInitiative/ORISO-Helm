@@ -36,6 +36,8 @@ WRITABLE_ROOT = {
     # Pre-existing, outside ORISO-Helm#539.
     ("ip-anonymizer", "ip-anonymizer"),
     ("media-scanner", "clamav"),
+    # Same ClamAV sidecar on the AI media path.
+    ("media-scanner-ai", "clamav"),
 }
 API_CLIENTS = {"caritas-health-dashboard", "ingress-nginx-controller", "matrixrtc-bootstrap-token"}
 HOST_NETWORK = {"livekit"}
@@ -43,7 +45,7 @@ EXPECTED = {
     "admin", "agencyservice", "consultingtypeservice", "frontend", "caritas-health-dashboard",
     "livekit", "matrix-postgres", "ingress-nginx-controller", "storybook-frontend",
     "storybook-admin", "tenantservice", "userservice", "mariadb", "mongodb", "redis", "rabbitmq",
-    "keycloak", "matrix-synapse", "element-call",
+    "keycloak", "matrix-synapse", "element-call", "media-scanner", "media-scanner-ai",
 }
 
 
@@ -62,6 +64,9 @@ def render() -> list[dict]:
             "--set-string", "storybook.ingress.authSecret=storybook-basic-auth",
             "--set", "mediaScanner.enabled=true",
             "--set-string", "mediaScanner.requestSecret.existingSecret=media-scanner-request",
+            "--set", "mediaScanner.aiCheck.enabled=true",
+            "--set", "mediaScanner.aiCheck.subProcessorAgreementSigned=true",
+            "--set-string", "mediaScanner.aiCheck.existingSecret=media-scanner-ai-key",
             "--set", "ipAnonymizer.enabled=true",
         ],
         capture_output=True,
