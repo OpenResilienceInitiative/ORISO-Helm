@@ -794,20 +794,29 @@ def assert_scripts_behave(chart: str, scratch: str) -> None:
             assert prefix == "data:image/%s;base64" % case
             assert base64.b64decode(encoded) == stripped, "%s: %r" % (case, base64.b64decode(encoded))
 
-        # UNSAFE sticks: once the scanner's cache has expired the script runs
-        # again, and no later answer or outage may open the own-risk download.
-        for case, kwargs in (
-            ("SAFE", {"answer": "SAFE"}),
-            ("UNSURE", {"answer": "UNSURE"}),
-            ("outage", {"status": 500}),
-            ("clamd", {"clamd_reply": b"what\0"}),
-        ):
-            assert scan("sticky", answer="UNSAFE").returncode == 1
-            before = len(provider.requests)
-            result = scan("sticky", **kwargs)
-            assert result.returncode == 1, "%s after UNSAFE: exit %s" % (case, result.returncode)
-            assert verdict_of("sticky") == "unsafe", "%s after UNSAFE: %s" % (case, verdict_of("sticky"))
-            assert len(provider.requests) == before, "a picture judged unsafe is not sent again"
+        # UNSAFE and a virus stick: once the scanner's cache has expired the
+        # script runs again, and no later answer, outage or thumbnail (another
+        # file under the same media id) may open the own-risk download.
+        thumbnail = png(header=(1, 1, 8, 2, 0, 0, 0), packed=zlib.compress(b"\0" * 4))
+        found = b"stream: Eicar-Test-Signature FOUND\0"
+        for final, first in (("unsafe", {"answer": "UNSAFE"}), ("virus", {"clamd_reply": found})):
+            for case, kwargs in (
+                ("SAFE", {"answer": "SAFE"}),
+                ("UNSURE", {"answer": "UNSURE"}),
+                ("outage", {"status": 500}),
+                ("clamd", {"clamd_reply": b"what\0"}),
+                ("empty", {"payload": b""}),
+            ):
+                for size, one, other in (("same size", PNG, PNG), ("full size first", PNG, thumbnail),
+                                         ("thumbnail first", thumbnail, PNG)):
+                    media, label = "sticky_" + final, "%s after %s, %s" % (case, final, size)
+                    assert scan(media, **{"payload": one, **first}).returncode == 1, label
+                    assert verdict_of(media) == final, label
+                    before = len(provider.requests)
+                    result = scan(media, **{"payload": other, **kwargs})
+                    assert result.returncode == 1, "%s: exit %s" % (label, result.returncode)
+                    assert verdict_of(media) == final, "%s: %s" % (label, verdict_of(media))
+                    assert len(provider.requests) == before, "%s: must not be sent to the provider" % label
         # Every other verdict may still change.
         assert scan("changing", answer="UNSURE").returncode == 3
         assert scan("changing", answer="SAFE").returncode == 0 and verdict_of("changing") == "clean"
@@ -852,11 +861,14 @@ def assert_scripts_behave(chart: str, scratch: str) -> None:
         spec = importlib.util.spec_from_file_location("scan_ai", ai_scan)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        # Two scans of one picture at once: whichever ends last, UNSAFE stays.
-        module.MEDIA_PATH = os.path.join(media_root, "matrix.test", "both")
-        assert module.record_verdict("unsafe") == "unsafe"
-        assert module.record_verdict("clean") == "unsafe"
-        assert verdict_of("both") == "unsafe"
+        # Two scans of one picture at once: whichever ends last, the block stays.
+        for final in ("unsafe", "virus"):
+            module.MEDIA_PATH = os.path.join(media_root, "matrix.test", "both_" + final)
+            assert module.record_verdict("uncertain") == "uncertain"
+            assert module.record_verdict(final) == final
+            for later in ("clean", "uncertain", "unavailable"):
+                assert module.record_verdict(later) == final, (final, later)
+            assert verdict_of("both_" + final) == final
         assert module.media_key(media_root + "/matrix.test:8448/AbC_d-1") == ("matrix.test:8448", "AbC_d-1")
         for bad in ("/elsewhere/matrix.test/abc", media_root + "/../abc", media_root + "/./abc",
                     media_root + "/matrix.test/a.b", media_root + "/matrix.test/a/b",
@@ -908,10 +920,11 @@ def assert_verdict_server(source: str, root: str) -> None:
     expired = write_file(os.path.join(directory, "matrix.test", "expired1"), b"clean\n")
     old = time.time() - 7200
     os.utime(expired, (old, old))
-    # UNSAFE outlives the TTL; only a whole entry counts, not a left-over file.
-    sticky = write_file(os.path.join(directory, "matrix.test", "unsafe-old"), b"unsafe\n")
+    # UNSAFE and a virus outlive the TTL; only a whole entry counts, not a left-over file.
+    sticky = [write_file(os.path.join(directory, "matrix.test", word + "-old"), word.encode() + b"\n")
+              for word in ("unsafe", "virus")]
     leftover = write_file(os.path.join(directory, "matrix.test", ".unsafe-old.7"), b"unsafe\n")
-    for path in (sticky, leftover):
+    for path in (*sticky, leftover):
         os.utime(path, (old, old))
     os.symlink(os.path.join(root, "secret.txt"), os.path.join(directory, "matrix.test", "link1"))
 
@@ -932,7 +945,8 @@ def assert_verdict_server(source: str, root: str) -> None:
             raise AssertionError("verdict-server did not start: %s" % process.stderr.read1())
 
         for media_id, word in (("clean1", "clean"), ("virus1", "virus"), ("unsafe1", "unsafe"),
-                               ("unsafe-old", "unsafe"), ("unsure1", "uncertain"), ("failed1", "unavailable")):
+                               ("unsafe-old", "unsafe"), ("virus-old", "virus"),
+                               ("unsure1", "uncertain"), ("failed1", "unavailable")):
             status, headers, body = request(port, "GET", "/verdict/matrix.test/%s" % media_id)
             assert status == 200, (media_id, status)
             assert json.loads(body) == {"verdict": word}
@@ -966,7 +980,7 @@ def assert_verdict_server(source: str, root: str) -> None:
             time.sleep(0.1)
         assert not os.path.exists(expired), "expired verdicts must be pruned"
         assert not os.path.exists(leftover), "half-written files must be pruned"
-        assert os.path.exists(sticky), "an UNSAFE verdict must not be pruned"
+        assert all(map(os.path.exists, sticky)), "an UNSAFE or virus verdict must not be pruned"
         assert os.path.exists(os.path.join(directory, "matrix.test", "clean1"))
         assert os.path.exists(os.path.join(root, "secret.txt")), "pruning must stay inside the store"
     finally:

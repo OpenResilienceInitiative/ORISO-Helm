@@ -399,7 +399,7 @@ mediaScanner:
     existingSecret: ""
     key: "api-key"
     # Existing PersistentVolumeClaim for the verdict words. Empty: they live in
-    # the pod, so a restart also forgets which pictures were judged unsafe.
+    # the pod, so a restart also forgets which files were judged unsafe or infected.
     verdictClaim: ""
   resultCache:
     maxSize: 1024

@@ -76,8 +76,8 @@ Exit 0 releases the file; anything else blocks it.
 AI path: ClamAV first, then the AI image check. The scanner answers every
 non-zero exit with the same 403, so this script also records one word per
 file under VERDICT_DIR for the verdict sidecar: clean, virus, unsafe,
-uncertain or unavailable. "unsafe" is final: the model may answer
-differently the next time, and that must not open the own-risk download.
+uncertain or unavailable. "unsafe" and "virus" are final: a later scan may
+answer differently or fail, and that must not open the own-risk download.
 {{- else }}
 
 Virus-only path: ClamAV, nothing else.
@@ -112,6 +112,9 @@ AI_CHECK_TIMEOUT = {{ add $root.Values.mediaScanner.aiCheck.timeoutSeconds 10 }}
 # matrix-content-scanner writes the file as <MEDIA_ROOT>/<server_name>/<media_id>.
 MEDIA_ROOT = "{{ include "oriso.mediaScanner.tempDirectory" $root }}"
 VERDICT_DIR = "/verdicts"
+# Never replaced by a later scan of the same media id, full size or thumbnail.
+# verdict-server.py names the same words.
+FINAL_VERDICTS = frozenset(("unsafe", "virus"))
 SERVER_NAME = re.compile(r"[A-Za-z0-9._:-]{1,255}")
 MEDIA_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")
 
@@ -149,7 +152,7 @@ def recorded_verdict():
 def record_verdict(verdict):
     """Record the verdict and return the one that counts.
 
-    That is the given one, unless the file was already judged "unsafe".
+    That is the given one, unless a final one is already recorded.
     Best effort: a missing verdict only means the client sees 404.
     """
     key = media_key(MEDIA_PATH)
@@ -164,11 +167,12 @@ def record_verdict(verdict):
     try:
         os.makedirs(directory, exist_ok=True)
         # Two scans of one file can end at the same time; without the lock the
-        # later one could overwrite an "unsafe" it has not seen.
+        # later one could overwrite a final verdict it has not seen.
         with open(os.path.join(VERDICT_DIR, ".lock"), "w", encoding="ascii") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if recorded_verdict() == "unsafe":
-                return "unsafe"
+            earlier = recorded_verdict()
+            if earlier in FINAL_VERDICTS:
+                return earlier
             with open(temporary, "w", encoding="ascii") as handle:
                 handle.write(verdict + "\n")
             os.replace(temporary, target)
@@ -180,8 +184,9 @@ def record_verdict(verdict):
 
 def finish(code, verdict, message):
     {{- if $ai }}
-    if record_verdict(verdict) == "unsafe" and verdict != "unsafe":
-        code, message = EXIT_REJECTED, "judged unsafe before -> block"
+    counting = record_verdict(verdict)
+    if counting != verdict:
+        code, message = EXIT_REJECTED, "judged %s before -> block" % counting
     {{- end }}
     print("scan: %s" % message, file=sys.stderr)
     sys.exit(code)
@@ -217,8 +222,9 @@ def main():
     path = sys.argv[1]
     {{- if $ai }}
     MEDIA_PATH = path
-    if recorded_verdict() == "unsafe":
-        finish(EXIT_REJECTED, "unsafe", "judged unsafe before -> block")
+    earlier = recorded_verdict()
+    if earlier in FINAL_VERDICTS:
+        finish(EXIT_REJECTED, earlier, "judged %s before -> block" % earlier)
     {{- end }}
 
     try:
@@ -635,15 +641,15 @@ or a failed check. scan.py writes one word per file to
 
   GET /verdict/<server_name>/<media_id>  200 {"verdict": "<word>"}
                                          404 unknown or expired
-                                             ("unsafe" does not expire)
+                                             ("unsafe" and "virus" do not expire)
                                          400 invalid ids
   GET /healthz                           200 {"status": "ok"}
 
 Every other method answers 405. Standard library only. No listing, no
 traversal: both ids must match strict patterns before any file is opened.
 Entries older than the scanner's result-cache TTL are ignored and pruned,
-except "unsafe": scan.py reads it back so that a later scan of the same file
-can not replace it.
+except "unsafe" and "virus": scan.py reads them back so that a later scan of
+the same file can not replace them.
 """
 import argparse
 import fcntl
@@ -657,6 +663,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERDICTS = frozenset(("clean", "virus", "unsafe", "uncertain", "unavailable"))
+FINAL_VERDICTS = frozenset(("unsafe", "virus"))  # as in scan.py; they do not expire
 SERVER_NAME = re.compile(r"[A-Za-z0-9._:-]{1,255}")
 MEDIA_ID = re.compile(r"[A-Za-z0-9_-]{1,255}")
 PREFIX = "/verdict/"
@@ -699,7 +706,7 @@ class Store:
             if not stat.S_ISREG(status.st_mode):
                 return None
             word = handle.read(32).decode("ascii", "replace").strip()
-        if word != "unsafe" and time.time() - status.st_mtime > self.ttl:
+        if word not in FINAL_VERDICTS and time.time() - status.st_mtime > self.ttl:
             return None
         return word if word in VERDICTS else None
 
@@ -727,12 +734,12 @@ class Store:
     def remove_expired(self, server_name, media_id, cutoff):
         path = os.path.join(self.directory, server_name, media_id)
         # The lock scan.py writes under. Looked at again while holding it: a
-        # scan may have recorded "unsafe" since the caller saw the old entry.
+        # scan may have recorded a final verdict since the caller saw the old entry.
         with open(os.path.join(self.directory, ".lock"), "w", encoding="ascii") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if os.stat(path, follow_symlinks=False).st_mtime >= cutoff:
                 return
-            if valid_ids(server_name, media_id) and self.read(server_name, media_id) == "unsafe":
+            if valid_ids(server_name, media_id) and self.read(server_name, media_id) in FINAL_VERDICTS:
                 return
             os.unlink(path)
 
@@ -990,8 +997,7 @@ spec:
               mountPath: /scripts
               readOnly: true
             # Writable only to prune entries older than the result-cache TTL
-            # (never "unsafe");
-            # the HTTP side never writes.
+            # (never "unsafe" or "virus"); the HTTP side never writes.
             - name: verdicts
               mountPath: /verdicts
           resources: {{- include "oriso.resources" (dict "root" $root "name" "mediaScannerVerdict" "values" $values.verdictServerResources) | nindent 12 }}
@@ -1046,7 +1052,7 @@ spec:
               - key: verdict-server.py
                 path: verdict-server.py
         # One word per scanned file, no picture data. Without a claim the
-        # words, "unsafe" included, are gone with the pod.
+        # words, "unsafe" and "virus" included, are gone with the pod.
         - name: verdicts
           {{- with $values.aiCheck.verdictClaim }}
           persistentVolumeClaim:

@@ -270,16 +270,18 @@ script takes both ids from that path (exactly two segments, server name
 writes the word to `/verdicts`. Recording is best effort and never releases a
 file.
 
-**`unsafe` is final.** The scanner forgets a result after `resultCache.ttl` and
-scans again, and a model may answer differently the second time. A file once
-judged `unsafe` is blocked again without asking the provider, whatever a later
-scan would say, so the own-risk download never opens for it. This holds per media id,
-so a scan of a thumbnail can not replace the verdict on the full picture. `virus`
-may be replaced by a later scan, since signatures change in both directions. It
-is not lifted by an older result either: the app offers no own-risk download for
-`virus`. Note that the own-risk download uses the base scanner, which keeps its
-own results for `resultCache.ttl`. A file it found clean before a signature
-update stays available there until that result expires.
+**`unsafe` and `virus` are final.** The scanner forgets a result after
+`resultCache.ttl` and scans again, and the second scan may answer differently or
+fail. A file once judged `unsafe` or `virus` is blocked again with the same word,
+without asking ClamAV or the provider, so the app never offers the own-risk
+download for it. This holds per media id: a scan of a thumbnail can not replace
+the verdict on the full picture, nor the other way round. A false ClamAV alarm
+therefore stays blocked on this path until its entry is deleted from `/verdicts`
+or the entries are lost (see below).
+
+The verdict binds the app, not the base scanner. That one keeps its own results
+for `resultCache.ttl`, so a modified client can still download a file there that
+it found clean before a signature update, until that result expires.
 
 A small sidecar (`verdict-server`, the pinned scanner image running the
 stdlib-only `verdict-server.py` from the ConfigMap, non-root, read-only root
@@ -294,15 +296,15 @@ GET /_media_ai/verdict/<server_name>/<media_id>
 ```
 
 Responses are `application/json` with `Cache-Control: no-store`. Entries
-older than `resultCache.ttl` are ignored and pruned, except `unsafe`. By default
+older than `resultCache.ttl` are ignored and pruned, except `unsafe` and `virus`. By default
 the verdicts live only in the pod (emptyDir): a second replica answers `404` for
 files scanned elsewhere, and the client keeps those blocked. A restart also
-forgets `unsafe`, so the picture is judged afresh. To keep the verdicts, name an
+forgets `unsafe` and `virus`, so the file is judged afresh. To keep the verdicts, name an
 existing PersistentVolumeClaim in `aiCheck.verdictClaim`. It must be mountable by
 every pod of the Deployment, including the extra one during a rollout
 (`ReadWriteMany`, or one node), and writable for group 1000. It holds media ids
-and one word per file, no picture data. `unsafe` entries are never deleted
-automatically.
+and one word per file, no picture data. `unsafe` and `virus` entries are
+never deleted automatically.
 
 | Word | Meaning |
 | --- | --- |
@@ -417,7 +419,7 @@ fail-closed routing including the AI gate. It also covers the two paths: the
 base scanner never calls the AI check, the AI path renders only behind its
 gates, and the rendered `scan.py`, `ai-check.py` and `verdict-server.py` are run
 against a fake clamd and a fake provider (exit codes, verdict words, a final
-`unsafe`, unsupported formats, removed metadata, traversal and method checks,
+`unsafe` or `virus`, unsupported formats, removed metadata, traversal and method checks,
 pruning). Run it with `python3` from the chart root; it
 needs `helm` and PyYAML.
 
