@@ -21,11 +21,13 @@ verdict words are proven, not just rendered.
 from __future__ import annotations
 
 import base64
+import fcntl
 import http.client
 import http.server
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import socketserver
@@ -69,13 +71,13 @@ def png_chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack("!L", len(data)) + kind + data + struct.pack("!L", zlib.crc32(kind + data))
 
 
-def png(*extra: bytes) -> bytes:
+def png(*extra: bytes, header: tuple = (1, 1, 8, 0, 0, 0, 0), packed: bytes = zlib.compress(b"\0\x80")) -> bytes:
     """A 1x1 PNG with `extra` chunks before its pixels."""
     return b"".join((
         b"\x89PNG\r\n\x1a\n",
-        png_chunk(b"IHDR", struct.pack("!LLBBBBB", 1, 1, 8, 0, 0, 0, 0)),
+        png_chunk(b"IHDR", struct.pack("!LLBBBBB", *header)),
         *extra,
-        png_chunk(b"IDAT", zlib.compress(b"\0\x80")),
+        png_chunk(b"IDAT", packed),
         png_chunk(b"IEND", b""),
     ))
 
@@ -142,6 +144,15 @@ NOT_JUDGED = {
     "tiff": b"II*\0" + b"\0" * 60,
     "svg": b"<svg xmlns='http://www.w3.org/2000/svg'/>",
     "broken_png": b"\x89PNG\r\n\x1a\n" + b"\0" * 32,
+    "png_not_zlib": png(packed=b"not-zlib"),
+    "png_no_data": png(packed=b""),
+    "png_too_few_rows": png(header=(1, 2, 8, 0, 0, 0, 0)),
+    "png_too_much_data": png(packed=zlib.compress(b"\0\x80" + PRIVATE)),
+    "png_data_after_pixels": png(packed=zlib.compress(b"\0\x80") + PRIVATE),
+    "png_cut_off_stream": png(packed=zlib.compress(b"\0\x80")[:-5]),
+    "png_unknown_format": png(header=(1, 1, 8, 5, 0, 0, 0)),
+    "png_no_width": png(header=(0, 1, 8, 0, 0, 0, 0)),
+    "png_huge": png(header=(2 ** 31 - 1, 2 ** 31 - 1, 8, 0, 0, 0, 0)),
     "cut_off_jpeg": b"\xff\xd8" + JPEG_BODY[:-6],
     "cut_off_webp": webp(0, (b"VP8L", b"pixel"))[:-4],
     "cut_off_gif": gif(1)[:-3],
@@ -544,12 +555,25 @@ def assert_ai_path(chart: str) -> None:
     assert annotations["nginx.ingress.kubernetes.io/use-regex"] == "true"
     assert not any(name.endswith("-snippet") for name in annotations)
     assert ingress["spec"]["ingressClassName"] == "nginx"
+    paths = [path["path"] for path in ingress["spec"]["rules"][0]["http"]["paths"]]
+    # Only the two calls the client makes reach the AI scanner. The unsealed
+    # and the scan-only ones would let anybody who knows a media id send it to
+    # the provider. NGINX matches a regex path case-insensitively from the start.
+    scanner_api = "/_media_ai/_matrix/media_proxy/unstable/"
+    for call, reachable in (
+        ("public_key", True), ("download_encrypted", True),
+        ("download/matrix.test/abc", False), ("thumbnail/matrix.test/abc", False),
+        ("scan/matrix.test/abc", False), ("scan_encrypted", False),
+        ("download_encrypted/x", False), ("download_encryptedx", False), ("public_key/../scan_encrypted", False), ("", False),
+    ):
+        matched = any(re.match(path, scanner_api + call, re.IGNORECASE) for path in paths)
+        assert matched == reachable, "AI edge route for %r: %s" % (call, matched)
     routes = {
         path["path"]: (path["backend"]["service"]["name"], path["backend"]["service"]["port"]["number"])
         for path in ingress["spec"]["rules"][0]["http"]["paths"]
     }
     assert routes == {
-        "/_media_ai/(_matrix/media_proxy/unstable/.*)": ("media-scanner-ai", 8080),
+        "/_media_ai/(_matrix/media_proxy/unstable/(public_key|download_encrypted))$": ("media-scanner-ai", 8080),
         "/_media_ai/(verdict/.*)": ("media-scanner-ai", 8081),
     }
 
@@ -742,6 +766,18 @@ def assert_scripts_behave(chart: str, scratch: str) -> None:
             assert result.returncode == 3, "%s: exit %s, expected 3\n%s" % (case, result.returncode, result.stderr)
             assert verdict_of(case) == "uncertain", (case, verdict_of(case))
         assert len(provider.requests) == before, "an unsupported file must not be sent to the provider"
+
+        # Every pixel layout a PNG may have still reaches the model.
+        for case, header, unpacked in (
+            ("rgba", (3, 2, 8, 6, 0, 0, 0), 2 * (1 + 3 * 4)),
+            ("rgb16", (3, 2, 16, 2, 0, 0, 0), 2 * (1 + 3 * 6)),
+            ("palette1", (9, 2, 1, 3, 0, 0, 0), 2 * (1 + 2)),
+            # Adam7, 3x3: passes 1, 4, 5, 6 and 7 hold 1, 1, 2, 2x1 and 3 pixels.
+            ("interlaced", (3, 3, 8, 0, 0, 0, 1), (1 + 1) + (1 + 1) + (1 + 2) + 2 * (1 + 1) + (1 + 3)),
+            ("large", (2000, 1500, 8, 2, 0, 0, 0), 1500 * (1 + 6000)),
+        ):
+            result = scan("png_" + case, payload=png(header=header, packed=zlib.compress(b"\0" * unpacked)))
+            assert result.returncode == 0, "%s: %s" % (case, result.stderr)
 
         # The provider gets the pixels, not where, when or by whom they were taken.
         for case, (original, stripped) in PRIVATE_PICTURES.items():
@@ -937,6 +973,21 @@ def assert_verdict_server(source: str, root: str) -> None:
     spec = importlib.util.spec_from_file_location("verdict_server", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # Pruning decides under the lock scan.py writes with. An "unsafe" recorded
+    # after the pruner saw the old entry, but before it deletes, must stay.
+    store = module.Store(directory, 3600)
+    raced = write_file(os.path.join(directory, "matrix.test", "raced1"), b"clean\n")
+    os.utime(raced, (old, old))
+    with open(os.path.join(directory, ".lock"), "w", encoding="ascii") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pruner = threading.Thread(target=store.prune)
+        pruner.start()
+        pruner.join(0.5)
+        assert pruner.is_alive() and os.path.exists(raced), "pruning must wait for the writer's lock"
+        write_file(raced, b"unsafe\n")
+    pruner.join(10)
+    assert not pruner.is_alive() and store.read("matrix.test", "raced1") == "unsafe"
+
     assert module.parse_duration("1h") == 3600
     assert module.parse_duration("30m") == 1800
     assert module.parse_duration("2d") == 172800

@@ -209,7 +209,10 @@ def assert_media_ai_routes(docs):
     """The AI media path (ORISO-Frontend#2976) mirrors its NGINX Ingress: /_media_ai is rewritten away."""
     tdocs = traefik_docs(docs)
     assert any(d["kind"] == "IngressRoute" and d["metadata"]["name"] == "media-scanner-ai-ingress-traefik" for d in tdocs)
-    scanner = find_route(tdocs, "/_media_ai/(_matrix/media_proxy/unstable/.*)")
+    calls = "/_media_ai/(_matrix/media_proxy/unstable/(public_key|download_encrypted))$"
+    scanner = find_route(tdocs, calls)
+    assert "PathRegexp(`^%s`)" % calls in scanner["match"], "no other scanner call has a route"
+    assert not any("/_media_ai/" in r["match"] and "media_proxy" in r["match"] and calls not in r["match"] for _, r in routes(tdocs))
     verdict = find_route(tdocs, "/_media_ai/(verdict/.*)")
     assert scanner["services"] == [{"name": "media-scanner-ai", "port": 8080}]
     assert verdict["services"] == [{"name": "media-scanner-ai", "port": 8081}]

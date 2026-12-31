@@ -23,6 +23,14 @@ script: <temp_directory>/<server_name>/<media_id>. */ -}}
 {{- /* Port of the verdict sidecar on the AI path. */ -}}
 {{- define "oriso.mediaScanner.verdictPort" -}}8081{{- end -}}
 
+{{- /* Edge paths of the AI scanner: only the two calls the client makes. The
+others (download, thumbnail, scan, scan_encrypted, unsealed or not) would let
+anybody who knows a media id send it to the AI provider without a file key.
+Anchored, because NGINX matches a regex path as a prefix. */ -}}
+{{- define "oriso.mediaScanner.aiEdgePath" -}}
+/_media_ai/(_matrix/media_proxy/unstable/(public_key|download_encrypted))$
+{{- end -}}
+
 {{- /* matrix-content-scanner config.yaml; identical on both paths. */ -}}
 {{- define "oriso.mediaScanner.config" -}}
 web:
@@ -292,6 +300,7 @@ import struct
 import sys
 import urllib.error
 import urllib.request
+import zlib
 
 ENDPOINT = "{{ .Values.mediaScanner.aiCheck.endpoint }}"
 MODEL = "{{ .Values.mediaScanner.aiCheck.model }}"
@@ -313,6 +322,11 @@ PROMPT = (
 JPEG_SEGMENTS = frozenset((*range(0xC0, 0xD0), 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF))
 JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 PNG_CHUNKS = frozenset((b"IHDR", b"PLTE", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"sBIT", b"IDAT", b"IEND"))
+# Colour type: (samples per pixel, bit depths the format allows for it).
+PNG_FORMATS = {0: (1, (1, 2, 4, 8, 16)), 2: (3, (8, 16)), 3: (1, (1, 2, 4, 8)), 4: (2, (8, 16)), 6: (4, (8, 16))}
+# (first column, first row, column step, row step) of each interlacing pass.
+PNG_PASSES = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+PNG_MAX_SIZE = 2 ** 30  # unpacked; keeps a "zip bomb" from running for minutes
 WEBP_CHUNKS = frozenset((b"VP8X", b"ALPH", b"VP8 ", b"VP8L"))
 WEBP_ANIMATED = 0x02
 WEBP_ALPHA = 0x10
@@ -374,21 +388,66 @@ def jpeg_pixels(data):
     return b"".join(kept) + b"\xff\xd9"
 
 
+def png_unpacked_size(header):
+    """Bytes the picture data must unpack to, one filter byte per row included."""
+    if len(header) != 13:
+        raise NotJudged("broken PNG")
+    width, height, depth, colour, compression, filtering, interlace = struct.unpack("!LLBBBBB", header)
+    samples, depths = PNG_FORMATS.get(colour, (0, ()))
+    if not width or not height or depth not in depths or compression or filtering or interlace > 1:
+        raise NotJudged("broken PNG")
+    size = 0
+    for left, top, across, down in PNG_PASSES if interlace else ((0, 0, 1, 1),):
+        columns = (width - left + across - 1) // across
+        rows = (height - top + down - 1) // down
+        if columns > 0 and rows > 0:
+            size += rows * (1 + (columns * samples * depth + 7) // 8)
+    return size
+
+
+def check_png_data(header, packed):
+    """The picture data must unpack to exactly the size the header names."""
+    expected = png_unpacked_size(header)
+    if expected > PNG_MAX_SIZE:
+        raise NotJudged("PNG too large")
+    unpacker = zlib.decompressobj()
+    size = 0
+    try:
+        while not unpacker.eof and size <= expected:
+            part = unpacker.decompress(packed, 65536)
+            packed = unpacker.unconsumed_tail
+            if not part and not packed:
+                break
+            size += len(part)
+    except zlib.error:
+        raise NotJudged("broken PNG")
+    # Data after the end of the stream is no pixel either.
+    if not unpacker.eof or unpacker.unused_data or size != expected:
+        raise NotJudged("broken PNG")
+
+
 def png_pixels(data):
     kept = [data[:8]]
     position = 8
     kinds = set()
+    header = b""
+    packed = []
     while b"IEND" not in kinds:
         length, kind = struct.unpack("!L4s", take(data, position, 8))
         chunk = take(data, position, length + 12)
         position += length + 12
         if kind == b"acTL":
             raise NotJudged("animated PNG")
+        if kind == b"IHDR":
+            header = chunk[8:-4]
+        elif kind == b"IDAT":
+            packed.append(chunk[8:-4])
         kinds.add(kind)
         if kind in PNG_CHUNKS:
             kept.append(chunk)
     if not {b"IHDR", b"IDAT"} <= kinds:
         raise NotJudged("PNG without a picture")
+    check_png_data(header, b"".join(packed))
     return b"".join(kept)
 
 
@@ -586,6 +645,7 @@ except "unsafe": scan.py reads it back so that a later scan of the same file
 can not replace it.
 """
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -659,11 +719,21 @@ class Store:
                 try:
                     if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
                         continue
-                    if self.read(server.name, entry.name) == "unsafe" and valid_ids(server.name, entry.name):
-                        continue
-                    os.unlink(entry.path)
+                    self.remove_expired(server.name, entry.name, cutoff)
                 except OSError:
                     pass
+
+    def remove_expired(self, server_name, media_id, cutoff):
+        path = os.path.join(self.directory, server_name, media_id)
+        # The lock scan.py writes under. Looked at again while holding it: a
+        # scan may have recorded "unsafe" since the caller saw the old entry.
+        with open(os.path.join(self.directory, ".lock"), "w", encoding="ascii") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if os.stat(path, follow_symlinks=False).st_mtime >= cutoff:
+                return
+            if valid_ids(server_name, media_id) and self.read(server_name, media_id) == "unsafe":
+                return
+            os.unlink(path)
 
 
 def handler_for(store):
@@ -735,6 +805,7 @@ def main():
         parser.error("verdict directory %s does not exist" % arguments.directory)
     store = Store(arguments.directory, parse_duration(arguments.ttl))
     threading.Thread(target=prune_forever, args=(store, arguments.prune_interval), daemon=True).start()
+    # Every interface of the pod: the Service and the probes use its own address.
     server = ThreadingHTTPServer(("0.0.0.0", arguments.port), handler_for(store))
     print("verdict-server: listening on %d" % arguments.port, file=sys.stderr)
     server.serve_forever()

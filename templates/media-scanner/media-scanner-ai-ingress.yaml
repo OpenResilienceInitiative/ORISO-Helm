@@ -4,9 +4,12 @@
 # The client reaches it via VITE_MEDIA_SCANNER_AI_URL and
 # VITE_MEDIA_SCANNER_AI_VERDICT_URL (frontend configmap). The `/_media_ai`
 # prefix is rewritten away:
-#   /_media_ai/_matrix/media_proxy/unstable/...  -> scanner  :8080 (same API as
-#                                                   the base path)
+#   /_media_ai/_matrix/media_proxy/unstable/public_key          -> scanner :8080
+#   /_media_ai/_matrix/media_proxy/unstable/download_encrypted  -> scanner :8080
 #   /_media_ai/verdict/<server_name>/<media_id>  -> verdict sidecar, GET only
+# The client needs nothing else, so no other scanner call has a route here:
+# download, thumbnail, scan and scan_encrypted fall through to the default of
+# the host and never reach the AI scanner.
 #
 # Fail-closed like the base path: no fallback backend, so a scaled-down AI
 # scanner answers 5xx and never hands a file out unchecked.
@@ -35,7 +38,7 @@ spec:
             name: media-scanner-ai
             port:
               number: 8080
-        path: /_media_ai/(_matrix/media_proxy/unstable/.*)
+        path: {{ include "oriso.mediaScanner.aiEdgePath" . | quote }}
         pathType: ImplementationSpecific
       - backend:
           service:

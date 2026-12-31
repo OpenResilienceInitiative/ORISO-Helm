@@ -220,7 +220,10 @@ Every outcome other than `SAFE` blocks the file on this path.
 **What is sent.** Only still pictures in JPEG, PNG, GIF or WebP format.
 Everything else counts as not judged, never as clean, and stays in the cluster:
 other formats (HEIC, AVIF, SVG, PDF, ...), animated GIF, PNG and WebP files (the
-model would see a single frame) and pictures that are cut off or broken.
+model would see a single frame) and pictures that are cut off or broken. PNG
+picture data is unpacked and must match the size in the header (up to 1 GiB
+unpacked). For JPEG, GIF and WebP only the file structure is checked, because the
+image ships no decoder: damaged pixels inside an intact structure are still sent.
 
 **What is removed first.** The provider gets the pixels only. EXIF data (GPS
 position, camera, time), XMP, comments, colour profiles, embedded previews and
@@ -244,8 +247,14 @@ recipient's client picks one per room:
 | verdicts | `VITE_MEDIA_SCANNER_AI_VERDICT_URL` | `https://<domain>/_media_ai/verdict/<server_name>/<media_id>` | read-only |
 
 Both AI URLs are the empty string unless the AI path renders. The ingress
-rewrites the `/_media_ai` prefix away, so the AI scanner serves the same API as
-the base one. Both paths are fail-closed in the same way, and the direct
+rewrites the `/_media_ai` prefix away. On the AI path the edge forwards only the
+two calls the client makes, `public_key` and `download_encrypted`. `download`,
+`thumbnail`, `scan` and `scan_encrypted` have no route there, so a media id alone
+is not enough to send a file to the AI provider.
+
+**Consent is checked by the client, not by this path.** The scanner does not know
+who sent a picture or who agreed. A modified client that can open a picture
+already holds its key and can send it here, or anywhere else, without asking. Both paths are fail-closed in the same way, and the direct
 Synapse route stays closed by `blockDirectMediaAccess` whichever path a room
 uses.
 
@@ -264,7 +273,9 @@ file.
 **`unsafe` is final.** The scanner forgets a result after `resultCache.ttl` and
 scans again, and a model may answer differently the second time. A file once
 judged `unsafe` is blocked again without asking the provider, whatever a later
-scan would say, so the own-risk download never opens for it.
+scan would say, so the own-risk download never opens for it. This holds per media id,
+so a scan of a thumbnail can not replace the verdict on the full picture. `virus`
+may be replaced: the own-risk download runs ClamAV again and blocks a virus itself.
 
 A small sidecar (`verdict-server`, the pinned scanner image running the
 stdlib-only `verdict-server.py` from the ConfigMap, non-root, read-only root
