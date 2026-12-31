@@ -275,7 +275,11 @@ scans again, and a model may answer differently the second time. A file once
 judged `unsafe` is blocked again without asking the provider, whatever a later
 scan would say, so the own-risk download never opens for it. This holds per media id,
 so a scan of a thumbnail can not replace the verdict on the full picture. `virus`
-may be replaced: the own-risk download runs ClamAV again and blocks a virus itself.
+may be replaced by a later scan, since signatures change in both directions. It
+is not lifted by an older result either: the app offers no own-risk download for
+`virus`. Note that the own-risk download uses the base scanner, which keeps its
+own results for `resultCache.ttl`. A file it found clean before a signature
+update stays available there until that result expires.
 
 A small sidecar (`verdict-server`, the pinned scanner image running the
 stdlib-only `verdict-server.py` from the ConfigMap, non-root, read-only root
