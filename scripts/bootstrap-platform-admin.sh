@@ -55,10 +55,11 @@ maria_exec()  { kubectl -n "$NS" exec -i mariadb-0 -- sh -c 'mariadb -uroot -p"$
 # --- Keycloak side -----------------------------------------------------------------
 # Runs inside the keycloak pod so KEYCLOAK_ADMIN/_PASSWORD never leave it. Prints the
 # user id on the last line.
+# The password goes in on stdin: the Kubernetes audit log records exec arguments (#799).
 keycloak_step() {
-  kubectl -n "$NS" exec -i deploy/keycloak -- bash -s -- "$REALM" "$USERNAME" "${EMAIL:-}" "${PASSWORD:-}" "$MODE" "${ROLES[@]}" <<'INNER'
+  { printf 'PW=%q\n' "${PASSWORD:-}"; cat <<'INNER'
 set -euo pipefail
-REALM=$1; U=$2; EMAIL=$3; PW=$4; MODE=$5; shift 5; ROLES=("$@")
+REALM=$1; U=$2; EMAIL=$3; MODE=$4; shift 4; ROLES=("$@")
 KC=/opt/keycloak/bin/kcadm.sh
 CFG=/tmp/kcadm.$$.config
 cleanup() { rm -f "$CFG" /tmp/bootstrap-admin.$$.json; }
@@ -95,6 +96,7 @@ for r in "${ROLES[@]}"; do kc add-roles -r "$REALM" --uusername "$U" --rolename 
 kc remove-roles -r "$REALM" --uusername "$U" --rolename consultant >/dev/null 2>&1 || true
 echo "$ID"
 INNER
+  } | kubectl -n "$NS" exec -i deploy/keycloak -- bash -s -- "$REALM" "$USERNAME" "${EMAIL:-}" "$MODE" "${ROLES[@]}"
 }
 
 if [ "$MODE" = remove ]; then

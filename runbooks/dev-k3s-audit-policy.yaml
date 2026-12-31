@@ -1,0 +1,46 @@
+# Kubernetes API audit policy for Dev (Helm#799). Runbook: dev-k3s-audit-logging.md.
+# The first matching rule wins. Never use Request or RequestResponse: they would
+# write the contents of every Secret to the log. Metadata can still contain a
+# Secret in the error message of a rejected change, so the log stays root-only.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  # Who read or changed a Secret or ConfigMap (watch is a read too), or asked for a token.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: [secrets, configmaps, serviceaccounts/token]
+  # Who opened a shell or a tunnel. No verbs: newer kubectl versions use GET for exec.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources:
+          - pods/exec
+          - pods/attach
+          - pods/portforward
+          - pods/ephemeralcontainers
+          - pods/proxy
+          - services/proxy
+          - nodes/proxy
+  # Heartbeats, events and permission checks: frequent, and they change nothing.
+  - level: None
+    verbs: [update, patch]
+    resources:
+      - group: coordination.k8s.io
+        resources: [leases]
+  - level: None
+    resources:
+      - group: ""
+        resources: [events]
+      - group: events.k8s.io
+        resources: [events]
+      - group: authentication.k8s.io
+        resources: [tokenreviews]
+      - group: authorization.k8s.io
+        resources: [subjectaccessreviews, selfsubjectaccessreviews, selfsubjectrulesreviews]
+  # Every other change.
+  - level: Metadata
+    verbs: [create, update, patch, delete, deletecollection]
+  # Every other read.
+  - level: None
