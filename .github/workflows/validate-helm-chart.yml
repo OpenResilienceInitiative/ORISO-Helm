@@ -163,6 +163,11 @@ jobs:
           python tests/synapse_group_policy_integration.py --database=postgres
           bash tests/matrix_puppet_token_cleanup_test.sh
 
+      - name: Migrate disposable Synapse rooms and verify chat and delayed leave
+        run: |
+          python tests/synapse_group_policy_integration.py --upgrade-smoke --database=sqlite
+          python tests/synapse_group_policy_integration.py --upgrade-smoke --database=postgres
+
       - name: Run shell guardrails
         shell: bash
         run: |
